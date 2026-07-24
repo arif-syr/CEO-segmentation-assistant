@@ -58,3 +58,30 @@ def test_non_polygon_input_rejected_by_normalizer():
 
     with pytest.raises(ValueError):
         as_multipolygon({"type": "Point", "coordinates": [0, 0]})
+
+
+def test_geometry_to_pixel_box_pixel_space_passthrough():
+    from app.geo import geometry_to_pixel_box
+
+    geometry = {
+        "type": "Polygon",
+        "coordinates": [[[3, 4], [13, 4], [13, 24], [3, 24], [3, 4]]],
+    }
+    assert geometry_to_pixel_box(geometry) == [3.0, 4.0, 13.0, 24.0]
+
+
+def test_geometry_to_pixel_box_inverts_affine(geotiff_path):
+    from app.geo import geometry_to_pixel_box
+
+    # fixture geotiff: origin (500000, 4649776), 10m pixels, north-up.
+    # CRS x 500100..500200 → cols 10..20; CRS y 4649576..4649676 → rows 10..20
+    # (y flips: larger CRS y = smaller row)
+    geometry = {
+        "type": "Polygon",
+        "coordinates": [[
+            [500100, 4649576], [500200, 4649576], [500200, 4649676],
+            [500100, 4649676], [500100, 4649576],
+        ]],
+    }
+    box = geometry_to_pixel_box(geometry, str(geotiff_path), georeferenced=True)
+    assert box == pytest.approx([10.0, 10.0, 20.0, 20.0])

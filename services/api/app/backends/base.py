@@ -11,6 +11,15 @@ if TYPE_CHECKING:  # only for type hints; numpy is a runtime dep anyway
 
 
 @dataclass
+class ExemplarBox:
+    """A visual exemplar, resolved by the route to a pixel-space XYXY box.
+    `positive=False` is a counter-example."""
+
+    box: tuple[float, float, float, float]  # xmin, ymin, xmax, ymax in pixels
+    positive: bool = True
+
+
+@dataclass
 class InstanceResult:
     """One predicted instance.
 
@@ -53,14 +62,21 @@ class Backend(ABC):
         """Point/box (optionally + prior-mask logits) → single best instance."""
 
     @abstractmethod
-    def predict_concept(self, image: "ImageRecord", text: str) -> list[InstanceResult]:
-        """Text prompt → every matching instance (PCS head).
+    def predict_concept(
+        self,
+        image: "ImageRecord",
+        text: str | None,
+        exemplars: list[ExemplarBox] | None = None,
+    ) -> list[InstanceResult]:
+        """Text and/or box exemplars → every matching instance (PCS head).
 
-        Visual-exemplar prompting is intentionally absent: samgeo's SamGeo3
-        wrapper only accepts a text prompt (verified against samgeo3.py), and
-        no lower-level exemplar API in vendor/sam3 has been confirmed yet.
-        The route returns a clear "not supported" error instead of silently
-        ignoring exemplars.
+        Exemplar support was confirmed by the spike on the vendored repo:
+        samgeo's own wrapper is text-only, but the underlying
+        `Sam3Processor.add_geometric_prompt(box, label, state)`
+        (vendor/sam3/sam3/model/sam3_image_processor.py:128) accepts
+        positive/negative box exemplars, with or without a text prompt, so
+        SamGeoBackend drops one level below samgeo for this call.
+        At least one of `text` / `exemplars` must be provided.
         """
 
     @abstractmethod

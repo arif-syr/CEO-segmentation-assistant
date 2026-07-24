@@ -17,10 +17,11 @@ model execution, no GPU time, no Hugging Face Hub calls.** Concretely:
 
 | Verified in the authoring session | NOT yet executed (needs you) |
 |---|---|
-| 63 unit/integration tests (model layer mocked, DB in-memory-faked) | `docker compose up` of any service |
-| `py_compile` of all Python; `docker compose config`; YAML validity | Real SAM-3 inference (SamGeoBackend) |
+| 87 unit/integration tests (model layer mocked, DB in-memory-faked) | `docker compose up` of any service |
+| `py_compile` of all Python; `docker compose config`; YAML validity | Real SAM-3 inference (SamGeoBackend), incl. the exemplar path |
 | COCO export end-to-end with fixture rows, incl. CRS→pixel conversion | A real training run, held-out eval, adapter extraction |
 | Local/SLURM training command shapes vs the vendored `train.py` CLI | HF Hub publish; PostgresRepository against live PostGIS |
+| UI helpers (HTTP client, raster rendering, overlays, Blocks build) | The UI against a live API (browser session) |
 
 Code paths that need weights/GPU/network are complete and carry a
 `NOT executed in the authoring session` marker in their docstrings.
@@ -28,20 +29,20 @@ Code paths that need weights/GPU/network are complete and carry a
 ## Layout
 
 ```
-docker-compose.yml       storage (PostGIS) + api (GPU) + finetune (profile)
+docker-compose.yml       storage (PostGIS) + api (GPU) + ui + finetune (profile)
 config/settings.yaml     tunables: model/checkpoint choice, tile size, LoRA hparams
 .env.example             secrets: DB password/DSN, HF_TOKEN, SLURM_* (copy to .env)
 services/
   api/                   FastAPI: /healthz, /images, /segment/{interactive,concept,tiled},
                          /segment/jobs/{id}, /annotations  (tests: services/api/tests)
   storage/init/          PostGIS schema (images, annotations, training_runs, jobs)
+  ui/                    Gradio app on port 7860 — click/refine/accept/find-similar,
+                         tiled jobs, annotation browser. HTTP-only client of the api.
   finetune/              seg-finetune CLI: export → train → status → extract →
                          evaluate → publish  (tests: services/finetune/tests)
 vendor/sam3/             pinned facebookresearch/sam3 checkout (see VENDORED.md)
+docs/                    architecture.md (plain-English report) + SVG diagrams
 ```
-
-Not built yet (deliberately): `services/ui` (Gradio — build-order step 8) and
-`docs/architecture.*` (step 9).
 
 ## Running the tests (no GPU, no network, no DB needed)
 
@@ -60,11 +61,12 @@ uv pip install -e services/api -e services/finetune pytest httpx
   (a single consumer GPU is sufficient for inference).
 - `cp .env.example .env` and fill in `POSTGRES_PASSWORD`, `DATABASE_URL`, `HF_TOKEN`.
 
-### 1. Storage + API (GPU, HF_TOKEN)
+### 1. Storage + API + UI (GPU, HF_TOKEN)
 ```bash
 docker compose up -d storage        # schema auto-applies on first boot
 docker compose up -d api            # first start downloads gated weights; watch:
 curl localhost:8000/healthz         # {"status":"loading"} → {"status":"ready"}
+docker compose up -d ui             # then open http://localhost:7860
 ```
 First real exercise of `PostgresRepository` and `SamGeoBackend` happens here —
 if samgeo/sam3 have drifted from the pinned signatures (`SamGeo3`,
@@ -79,8 +81,11 @@ curl -X POST localhost:8000/segment/interactive -d '{"image_id":"…","points":[
 # accept/correct → this is what builds the training set
 curl -X PUT localhost:8000/annotations/{id} -d '{"status":"accepted","label":"field"}' …
 ```
-`/segment/concept` is **text-only** for now; sending `exemplars` returns 501
-by design (samgeo exposes no exemplar API — follow-up spike, see APPENDIX.md).
+`/segment/concept` takes text and/or visual exemplars — an accepted
+annotation's id or a raw pixel box, positive or negative. Exemplar prompting
+goes through `Sam3Processor.add_geometric_prompt` in the vendored repo
+(samgeo's own wrapper is text-only; confirmed by source reading, unexecuted
+like all model paths). Requires the `meta` samgeo backend (the default).
 
 ### 3. Fine-tune (GPU box; DB reachable; HF_TOKEN)
 ```bash

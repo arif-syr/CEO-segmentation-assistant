@@ -137,8 +137,10 @@ class MockBackend(Backend):
             logits=np.full((1, 256, 256), 0.5 if refined else 0.25, dtype=np.float32),
         )
 
-    def predict_concept(self, image, text) -> list[InstanceResult]:
-        self.concept_calls.append({"image_id": image.image_id, "text": text})
+    def predict_concept(self, image, text, exemplars=None) -> list[InstanceResult]:
+        self.concept_calls.append(
+            {"image_id": image.image_id, "text": text, "exemplars": exemplars}
+        )
         return [
             InstanceResult(geometry=square_geometry(x0=10 + 40 * i), score=0.8 - 0.1 * i)
             for i in range(self.concept_instance_count)

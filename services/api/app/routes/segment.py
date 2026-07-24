@@ -4,11 +4,13 @@
 loop: `prior_annotation_id` reloads that annotation's stored low-res logits
 and feeds them back to SAM-3 as a mask prompt alongside the new clicks.
 
-/segment/concept — sync text prompt → all matching instances (PCS head).
-Text-only: samgeo's SamGeo3 wrapper exposes no exemplar parameter and no
-lower-level exemplar API has been confirmed in vendor/sam3 (APPENDIX.md), so
-a populated `exemplars` field gets an explicit 501 rather than being
-silently dropped.
+/segment/concept — sync text and/or exemplar prompt → all matching instances
+(PCS head). Exemplars are accepted annotations (their bounding box) or raw
+pixel boxes, positive or negative; the backend feeds them to the sam3
+processor's add_geometric_prompt (confirmed by the spike on the vendored
+source — samgeo's own wrapper is text-only, so the backend drops one level
+below it). This is the cwcb-notebook bootstrap loop: accept a mask, feed it
+back as an exemplar, get every similar instance, repeat.
 
 /segment/tiled — async job; returns a poll URL immediately, never ties a
 full-scene sweep to an HTTP timeout.
@@ -165,28 +167,84 @@ async def segment_interactive(
     )
 
 
+async def _resolve_exemplars(request: Request, body: ConceptSegmentRequest, image):
+    """Turn ExemplarRef entries (annotation ids / raw boxes) into pixel-space
+    ExemplarBox values for the backend; also picks up a fallback label from
+    the first referenced annotation."""
+    from ..backends.base import ExemplarBox
+    from ..geo import geometry_to_pixel_box
+
+    exemplar_boxes: list[ExemplarBox] = []
+    fallback_label: str | None = None
+    for ref in body.exemplars:
+        if ref.box is not None:
+            exemplar_boxes.append(ExemplarBox(box=tuple(ref.box), positive=ref.positive))
+            continue
+        annotation = await request.app.state.repo.get_annotation(ref.annotation_id)
+        if annotation is None:
+            raise HTTPException(
+                status_code=404, detail=f"exemplar annotation {ref.annotation_id} not found"
+            )
+        if annotation.image_id != image.image_id:
+            raise HTTPException(
+                status_code=422,
+                detail="exemplar annotations must belong to the same image",
+            )
+        if annotation.geometry is None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"exemplar annotation {ref.annotation_id} has no geometry",
+            )
+        box = await asyncio.to_thread(
+            geometry_to_pixel_box,
+            annotation.geometry,
+            image.source_uri,
+            bool(image.crs),
+        )
+        exemplar_boxes.append(ExemplarBox(box=tuple(box), positive=ref.positive))
+        if fallback_label is None and ref.positive and annotation.label != "unlabeled":
+            fallback_label = annotation.label
+    return exemplar_boxes, fallback_label
+
+
 @router.post("/concept", response_model=ConceptSegmentResponse)
 async def segment_concept(
     body: ConceptSegmentRequest, request: Request
 ) -> ConceptSegmentResponse:
-    if body.exemplars:
-        # Deliberate hard error, not a silent drop: the request schema keeps the
-        # field so clients don't have to change when exemplar support lands.
-        raise HTTPException(
-            status_code=501,
-            detail="visual-exemplar prompting is not yet supported: samgeo's "
-            "SamGeo3 wrapper only accepts a text prompt, and no lower-level "
-            "exemplar API has been confirmed in the vendored sam3 repo. "
-            "Retry with `text` only.",
-        )
     _require_loaded(request)
     state = request.app.state
     image = await _get_image_or_404(request, body.image_id)
 
-    async with state.gpu_lock:
-        results = await asyncio.to_thread(state.backend.predict_concept, image, body.text)
+    exemplar_boxes, fallback_label = await _resolve_exemplars(request, body, image)
 
-    label = body.text
+    async with state.gpu_lock:
+        results = await asyncio.to_thread(
+            state.backend.predict_concept, image, body.text, exemplar_boxes or None
+        )
+
+    # label priority: explicit text > label of an exemplar annotation > marker
+    label = body.text or fallback_label or "exemplar_match"
+    if body.text and exemplar_boxes:
+        prompt_type = "text+exemplar"
+    elif exemplar_boxes:
+        prompt_type = "exemplar"
+    else:
+        prompt_type = "text"
+    prompt = {
+        "type": prompt_type,
+        "value": body.text,
+        "exemplars": [
+            {
+                "annotation_id": str(ref.annotation_id) if ref.annotation_id else None,
+                "box": ref.box,
+                "positive": ref.positive,
+            }
+            for ref in body.exemplars
+        ],
+        "backend": state.settings.model["backend"],
+        "model": state.settings.model["model_id"],
+    }
+
     instances: list[ConceptInstance] = []
     for result in results:
         record = AnnotationRecord(
@@ -195,12 +253,7 @@ async def segment_concept(
             geometry=as_multipolygon(result.geometry),
             label=label,
             source="model",
-            prompt={
-                "type": "text",
-                "value": body.text,
-                "backend": state.settings.model["backend"],
-                "model": state.settings.model["model_id"],
-            },
+            prompt=prompt,
             score=result.score,
         )
         await state.repo.add_annotation(record)

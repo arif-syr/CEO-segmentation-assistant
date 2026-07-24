@@ -1,9 +1,6 @@
 # NOTE: nothing here has been brought up in the authoring session — validate
-# with `docker compose config`, then `docker compose up storage api` once you
-# have HF_TOKEN and a GPU (see README.md "Running it for real").
-#
-# The `ui` service (Gradio) is deliberately absent: it is build-order step 8
-# and has not been built yet.
+# with `docker compose config`, then `docker compose up storage api ui` once
+# you have HF_TOKEN and a GPU (see README.md "Running it for real").
 
 services:
   storage:
@@ -56,6 +53,21 @@ services:
             - driver: nvidia
               count: 1
               capabilities: [gpu]
+
+  ui:
+    build:
+      context: .
+      dockerfile: services/ui/Dockerfile
+    environment:
+      UI_API_URL: http://api:8000
+    volumes:
+      # same volume as the api so source_uri paths resolve for display
+      - ${DATA_DIR:-./data}:/data
+    ports:
+      - "127.0.0.1:7860:7860"
+    depends_on:
+      api:
+        condition: service_healthy
 
   # Not started by default: training jobs are triggered explicitly
   # (`docker compose --profile finetune run finetune <subcommand>`),

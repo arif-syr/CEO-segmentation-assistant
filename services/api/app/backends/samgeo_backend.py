@@ -20,7 +20,7 @@ import threading
 from typing import Any, TYPE_CHECKING
 
 from ..geo import mask_to_geojson, read_raster_transform
-from .base import Backend, InstanceResult
+from .base import Backend, ExemplarBox, InstanceResult
 
 if TYPE_CHECKING:
     import numpy as np
@@ -145,22 +145,29 @@ class SamGeoBackend(Backend):
             logits=np.asarray(logits[best : best + 1]),
         )
 
-    def predict_concept(self, image: "ImageRecord", text: str) -> list[InstanceResult]:
+    def predict_concept(
+        self,
+        image: "ImageRecord",
+        text: str | None,
+        exemplars: list["ExemplarBox"] | None = None,
+    ) -> list[InstanceResult]:
         import numpy as np
 
         sam = self._require_sam()
-        concept_cfg = self._settings.concept
         with self._lock:
             self._set_image(image)
-            # generate_masks populates sam.masks / sam.scores as numpy arrays
-            # (its return value is not the mask list, verified in samgeo3.py).
-            sam.generate_masks(prompt=text, quiet=True)
-            masks = sam.masks
-            scores = sam.scores
+            if exemplars:
+                masks, scores = self._concept_with_exemplars(sam, image, text, exemplars)
+            else:
+                # generate_masks populates sam.masks / sam.scores as numpy
+                # arrays (its return value is not the mask list — verified in
+                # samgeo3.py).
+                sam.generate_masks(prompt=text, quiet=True)
+                masks, scores = sam.masks, sam.scores
 
         transform = self._transform_for(image)
         results: list[InstanceResult] = []
-        min_score = concept_cfg.get("min_score") or 0.0
+        min_score = self._settings.concept.get("min_score") or 0.0
         for i in range(len(masks)):
             score = float(scores[i]) if scores is not None and len(scores) > i else None
             if score is not None and score < min_score:
@@ -170,6 +177,60 @@ class SamGeoBackend(Backend):
                 continue
             results.append(InstanceResult(geometry=geometry, score=score))
         return results
+
+    def _concept_with_exemplars(self, sam, image, text, exemplars):
+        """Exemplar (and optional text) concept segmentation.
+
+        samgeo's wrapper is text-only, so this drops one level to the sam3
+        processor samgeo already holds: `Sam3Processor.add_geometric_prompt`
+        (vendor/sam3/sam3/model/sam3_image_processor.py:128) takes one
+        normalized [cx, cy, w, h] box per call with a positive/negative label,
+        appends it to the prompt state, and re-runs inference. Without a text
+        prompt the processor substitutes the literal prompt "visual" itself.
+
+        Written against the read source; like all model paths, NOT executed
+        in the authoring session.
+        """
+        if getattr(sam, "backend", "meta") != "meta":
+            raise NotImplementedError(
+                "exemplar prompting requires the samgeo 'meta' backend "
+                "(the transformers processor has no add_geometric_prompt)"
+            )
+        processor = sam.processor
+        state = sam.inference_state
+        processor.reset_all_prompts(state)
+
+        width = state.get("original_width") or image.width
+        height = state.get("original_height") or image.height
+
+        with sam._meta_autocast():
+            if text:
+                processor.set_text_prompt(prompt=text, state=state)
+            output = state
+            for exemplar in exemplars:
+                x0, y0, x1, y1 = exemplar.box
+                normalized = [
+                    (x0 + x1) / 2.0 / width,   # center x
+                    (y0 + y1) / 2.0 / height,  # center y
+                    (x1 - x0) / width,
+                    (y1 - y0) / height,
+                ]
+                output = processor.add_geometric_prompt(
+                    box=normalized, label=bool(exemplar.positive), state=state
+                )
+
+        masks = output["masks"]        # N×1×H×W bool tensor at original size
+        scores = output["scores"]      # N
+        if hasattr(masks, "detach"):
+            masks = masks.detach().cpu().numpy()
+        if hasattr(scores, "detach"):
+            scores = scores.detach().cpu().numpy()
+        import numpy as np
+
+        masks = np.asarray(masks)
+        if masks.ndim == 4:
+            masks = masks[:, 0]
+        return masks, scores
 
     def run_tiled(
         self,

@@ -61,8 +61,22 @@ class InteractiveSegmentRequest(BaseModel):
 
 
 class ExemplarRef(BaseModel):
+    """One visual exemplar for concept segmentation.
+
+    Either an accepted annotation (its bounding box is used) or a raw
+    pixel-space [xmin, ymin, xmax, ymax] box. `positive=False` marks a
+    counter-example ("not things like this").
+    """
+
     annotation_id: UUID | None = None
     box: list[float] | None = Field(default=None, min_length=4, max_length=4)
+    positive: bool = True
+
+    @model_validator(mode="after")
+    def _exactly_one_source(self) -> "ExemplarRef":
+        if (self.annotation_id is None) == (self.box is None):
+            raise ValueError("provide exactly one of annotation_id or box")
+        return self
 
 
 class ConceptSegmentRequest(BaseModel):
@@ -73,7 +87,7 @@ class ConceptSegmentRequest(BaseModel):
     @model_validator(mode="after")
     def _needs_text_or_exemplars(self) -> "ConceptSegmentRequest":
         if not self.text and not self.exemplars:
-            raise ValueError("provide `text` (exemplars alone are not supported)")
+            raise ValueError("provide `text`, `exemplars`, or both")
         return self
 
 

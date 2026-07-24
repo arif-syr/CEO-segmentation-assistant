@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#444"/>
+    </marker>
+  </defs>
+  <style>
+    .step { fill:#f5f8ff; stroke:#3b5bdb; stroke-width:2; rx:10; }
+    .human { fill:#fff8f0; stroke:#e8590c; stroke-width:2; rx:10; }
+    .db { fill:#f3faf3; stroke:#2b8a3e; stroke-width:2; rx:10; }
+    .num { font-size:20px; font-weight:bold; fill:#3b5bdb; }
+    .title { font-size:15px; font-weight:bold; fill:#1a1a1a; }
+    .sub { font-size:12px; fill:#333; }
+    .edge { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arrow2); }
+    .edgelabel { font-size:12px; fill:#444; }
+  </style>
+
+  <text x="20" y="28" font-size="19" font-weight="bold" fill="#111">The annotation loop — every pass makes the training set bigger</text>
+
+  <!-- 1 click -->
+  <rect class="human" x="30" y="70" width="200" height="95"/>
+  <text class="num" x="45" y="98">1</text>
+  <text class="title" x="130" y="98" text-anchor="middle">You click a thing</text>
+  <text class="sub" x="130" y="118" text-anchor="middle">a point (or box) on the image</text>
+  <text class="sub" x="130" y="134" text-anchor="middle">POST /segment/interactive</text>
+
+  <!-- 2 propose -->
+  <rect class="step" x="310" y="70" width="220" height="95"/>
+  <text class="num" x="325" y="98">2</text>
+  <text class="title" x="432" y="98" text-anchor="middle">SAM-3 proposes</text>
+  <text class="sub" x="420" y="118" text-anchor="middle">polygon + confidence score;</text>
+  <text class="sub" x="420" y="134" text-anchor="middle">its rough "memory" (logits)</text>
+  <text class="sub" x="420" y="150" text-anchor="middle">is saved to /data</text>
+
+  <!-- 3 correct -->
+  <rect class="human" x="610" y="70" width="220" height="95"/>
+  <text class="num" x="625" y="98">3</text>
+  <text class="title" x="720" y="98" text-anchor="middle">Wrong? Click again</text>
+  <text class="sub" x="720" y="118" text-anchor="middle">new click + the saved logits go</text>
+  <text class="sub" x="720" y="134" text-anchor="middle">back into the model together</text>
+  <text class="sub" x="720" y="150" text-anchor="middle">(prior_annotation_id)</text>
+
+  <!-- 4 accept -->
+  <rect class="human" x="610" y="230" width="220" height="90"/>
+  <text class="num" x="625" y="258">4</text>
+  <text class="title" x="720" y="258" text-anchor="middle">Happy? Accept + label</text>
+  <text class="sub" x="720" y="278" text-anchor="middle">PUT /annotations/{id}</text>
+  <text class="sub" x="720" y="294" text-anchor="middle">status=accepted, label="field"</text>
+
+  <!-- 5 exemplar -->
+  <rect class="step" x="310" y="230" width="220" height="90"/>
+  <text class="num" x="325" y="258">5</text>
+  <text class="title" x="420" y="258" text-anchor="middle">"Find similar"</text>
+  <text class="sub" x="420" y="278" text-anchor="middle">the accepted mask becomes a</text>
+  <text class="sub" x="420" y="294" text-anchor="middle">visual example (exemplar) —</text>
+  <text class="sub" x="420" y="310" text-anchor="middle">SAM-3 finds every look-alike</text>
+
+  <!-- 6 many proposals -->
+  <rect class="step" x="30" y="230" width="200" height="90"/>
+  <text class="num" x="45" y="258">6</text>
+  <text class="title" x="130" y="258" text-anchor="middle">Many proposals</text>
+  <text class="sub" x="130" y="278" text-anchor="middle">review each one:</text>
+  <text class="sub" x="130" y="294" text-anchor="middle">accept / correct / reject</text>
+
+  <!-- DB -->
+  <rect class="db" x="280" y="410" width="400" height="110"/>
+  <text class="title" x="480" y="440" text-anchor="middle">annotations table (PostGIS)</text>
+  <text class="sub" x="480" y="462" text-anchor="middle">every accepted or corrected mask lands here, with its</text>
+  <text class="sub" x="480" y="478" text-anchor="middle">polygon, label, who made it (model / human), and prompt used.</text>
+  <text class="sub" x="480" y="500" text-anchor="middle" font-weight="bold">This table IS the future fine-tuning dataset.</text>
+
+  <!-- edges -->
+  <line class="edge" x1="230" y1="117" x2="305" y2="117"/>
+  <line class="edge" x1="530" y1="117" x2="605" y2="117"/>
+  <path class="edge" d="M 720 165 Q 720 190 720 225"/>
+  <text class="edgelabel" x="730" y="200">repeat 2–3 until right</text>
+  <line class="edge" x1="605" y1="275" x2="535" y2="275"/>
+  <line class="edge" x1="305" y1="275" x2="235" y2="275"/>
+  <path class="edge" d="M 130 320 Q 130 380 275 440"/>
+  <text class="edgelabel" x="115" y="380">accepted ones</text>
+  <line class="edge" x1="720" y1="320" x2="600" y2="405"/>
+</svg>

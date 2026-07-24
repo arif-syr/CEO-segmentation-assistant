@@ -63,6 +63,37 @@ def mask_to_geojson(
     return mapping(merged)
 
 
+def geometry_to_pixel_box(
+    geometry: dict[str, Any],
+    source_uri: str | None = None,
+    georeferenced: bool = False,
+) -> list[float]:
+    """Bounding box of a GeoJSON geometry as pixel-space [xmin, ymin, xmax, ymax].
+
+    For georeferenced images the geometry is stored in CRS coordinates, so the
+    bounds go through the raster's inverse affine transform (which flips the
+    y direction for the usual north-up rasters). Pixel-space geometries pass
+    through unchanged.
+    """
+    from shapely.geometry import shape
+
+    minx, miny, maxx, maxy = shape(geometry).bounds
+    if not georeferenced:
+        return [minx, miny, maxx, maxy]
+
+    import rasterio
+
+    with rasterio.open(source_uri) as src:
+        inverse = ~src.transform
+    corners = [
+        inverse * (x, y)
+        for x, y in ((minx, miny), (minx, maxy), (maxx, miny), (maxx, maxy))
+    ]
+    cols = [c for c, _ in corners]
+    rows = [r for _, r in corners]
+    return [min(cols), min(rows), max(cols), max(rows)]
+
+
 def read_raster_transform(source_uri: str):
     """Affine transform of a GeoTIFF, or None if it has none (identity)."""
     import rasterio
