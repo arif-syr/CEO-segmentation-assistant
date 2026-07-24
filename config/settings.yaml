@@ -1,0 +1,43 @@
+# Non-secret tunables. Secrets (tokens, connection strings) live in .env —
+# this split mirrors the settings-vs-config convention used elsewhere in the
+# org, without any GCS specifics.
+
+model:
+  # Only "samgeo" is implemented. The Backend interface exists so sam2 /
+  # grounding-dino could be added later; do not add stub entries here.
+  backend: samgeo
+  # Passed to samgeo SamGeo3(backend=...): "meta" or "transformers".
+  # "meta" supports both facebook/sam3 and facebook/sam3.1.
+  samgeo_backend: meta
+  model_id: facebook/sam3
+  # Optional fine-tuned adapter to load on top of the base checkpoint.
+  # Set to an HF Hub ref recorded in training_runs.hf_checkpoint_ref
+  # (e.g. "your-org/sam3-rs-lora@run-<uuid>"). Checkpoint selection is a
+  # config value, not a code change.
+  adapter_ref: null
+
+tiling:
+  tile_size: 1024
+  overlap: 128
+  min_size: 0        # drop masks smaller than this (pixels); samgeo passthrough
+  max_size: null
+
+interactive:
+  multimask_output: true
+
+concept:
+  # /segment/concept score floor; instances below this are not persisted.
+  min_score: 0.0
+
+finetune:
+  # Which TrainingBackend submit() uses: "local" now; "slurm" once
+  # to-be-decided.md §B is answered and SLURM_* env vars are set.
+  backend: local
+  # Train/val/test fractions used when assigning previously-unassigned
+  # annotations at export time (written back to the DB so splits are stable).
+  split_fractions: [0.7, 0.15, 0.15]
+  # LoRA hyperparameters (see services/finetune/finetune/lora.py)
+  lora:
+    r: 16
+    alpha: 32
+    dropout: 0.05

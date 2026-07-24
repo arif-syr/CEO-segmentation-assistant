@@ -1,0 +1,162 @@
+"""Test doubles: in-memory Repository and a mock Backend.
+
+The mock Backend is the hard boundary of the test suite — nothing on the
+test side ever imports samgeo, sam3, or torch, so the suite runs with no
+GPU, no network, and no model weights.
+"""
+
+from __future__ import annotations
+
+import copy
+import uuid
+from typing import Any
+
+import numpy as np
+
+from app.backends.base import Backend, InstanceResult
+from app.repository import AnnotationRecord, ImageRecord, JobRecord, Repository
+
+
+def square_geometry(x0: float = 10, y0: float = 10, size: float = 20) -> dict[str, Any]:
+    ring = [
+        [x0, y0],
+        [x0 + size, y0],
+        [x0 + size, y0 + size],
+        [x0, y0 + size],
+        [x0, y0],
+    ]
+    return {"type": "Polygon", "coordinates": [ring]}
+
+
+class InMemoryRepository(Repository):
+    def __init__(self):
+        self.images: dict[uuid.UUID, ImageRecord] = {}
+        self.annotations: dict[uuid.UUID, AnnotationRecord] = {}
+        self.jobs: dict[uuid.UUID, JobRecord] = {}
+
+    async def add_image(self, record: ImageRecord) -> ImageRecord:
+        self.images[record.image_id] = copy.deepcopy(record)
+        return record
+
+    async def get_image(self, image_id: uuid.UUID) -> ImageRecord | None:
+        return copy.deepcopy(self.images.get(image_id))
+
+    async def list_images(self) -> list[ImageRecord]:
+        return [copy.deepcopy(r) for r in self.images.values()]
+
+    async def add_annotation(self, record: AnnotationRecord) -> AnnotationRecord:
+        self.annotations[record.annotation_id] = copy.deepcopy(record)
+        return record
+
+    async def get_annotation(self, annotation_id: uuid.UUID) -> AnnotationRecord | None:
+        return copy.deepcopy(self.annotations.get(annotation_id))
+
+    async def list_annotations(
+        self,
+        image_id: uuid.UUID | None = None,
+        status: str | None = None,
+    ) -> list[AnnotationRecord]:
+        out = []
+        for record in self.annotations.values():
+            if image_id is not None and record.image_id != image_id:
+                continue
+            if status is not None and record.status != status:
+                continue
+            out.append(copy.deepcopy(record))
+        return out
+
+    async def update_annotation(
+        self, annotation_id: uuid.UUID, fields: dict[str, Any]
+    ) -> AnnotationRecord | None:
+        record = self.annotations.get(annotation_id)
+        if record is None:
+            return None
+        for key, value in fields.items():
+            if key == "geometry":
+                record.geometry = value
+            else:
+                setattr(record, key, value)
+        return copy.deepcopy(record)
+
+    async def create_job(self, record: JobRecord) -> JobRecord:
+        self.jobs[record.job_id] = copy.deepcopy(record)
+        return record
+
+    async def get_job(self, job_id: uuid.UUID) -> JobRecord | None:
+        return copy.deepcopy(self.jobs.get(job_id))
+
+    async def update_job(self, job_id: uuid.UUID, fields: dict[str, Any]) -> None:
+        record = self.jobs[job_id]
+        for key, value in fields.items():
+            setattr(record, key, value)
+
+
+class MockBackend(Backend):
+    """Canned-response Backend that records every call it receives."""
+
+    def __init__(self, loaded: bool = True):
+        self._loaded = loaded
+        self.interactive_calls: list[dict[str, Any]] = []
+        self.concept_calls: list[dict[str, Any]] = []
+        self.tiled_calls: list[dict[str, Any]] = []
+        self.concept_instance_count = 2
+        self.fail_tiled: Exception | None = None
+
+    def load(self) -> None:
+        self._loaded = True
+
+    @property
+    def loaded(self) -> bool:
+        return self._loaded
+
+    def predict_interactive(
+        self,
+        image,
+        points,
+        point_labels,
+        box,
+        mask_input,
+        coord_space,
+        multimask_output=True,
+    ) -> InstanceResult:
+        self.interactive_calls.append(
+            {
+                "image_id": image.image_id,
+                "points": points,
+                "point_labels": point_labels,
+                "box": box,
+                "mask_input": mask_input,
+                "coord_space": coord_space,
+                "multimask_output": multimask_output,
+            }
+        )
+        refined = mask_input is not None
+        return InstanceResult(
+            geometry=square_geometry(size=25 if refined else 20),
+            score=0.97 if refined else 0.9,
+            logits=np.full((1, 256, 256), 0.5 if refined else 0.25, dtype=np.float32),
+        )
+
+    def predict_concept(self, image, text) -> list[InstanceResult]:
+        self.concept_calls.append({"image_id": image.image_id, "text": text})
+        return [
+            InstanceResult(geometry=square_geometry(x0=10 + 40 * i), score=0.8 - 0.1 * i)
+            for i in range(self.concept_instance_count)
+        ]
+
+    def run_tiled(self, image, text, tile_size, overlap, output_dir) -> dict[str, Any]:
+        self.tiled_calls.append(
+            {
+                "image_id": image.image_id,
+                "text": text,
+                "tile_size": tile_size,
+                "overlap": overlap,
+                "output_dir": output_dir,
+            }
+        )
+        if self.fail_tiled is not None:
+            raise self.fail_tiled
+        return {
+            "mask_raster_uri": f"{output_dir}/masks.tif",
+            "vector_uri": f"{output_dir}/masks.geojson",
+        }

@@ -1,0 +1,84 @@
+"""Settings: secrets from env, tunables from a YAML file.
+
+Mirrors the settings-vs-config split used elsewhere in the org: anything
+secret or deployment-specific (DATABASE_URL, HF_TOKEN, DATA_DIR) is an env
+var; anything tunable (tile size, model choice, adapter checkpoint) lives in
+config/settings.yaml so changing a checkpoint is a config edit, not a code
+change.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "model": {
+        "backend": "samgeo",
+        "samgeo_backend": "meta",
+        "model_id": "facebook/sam3",
+        "adapter_ref": None,
+    },
+    "tiling": {"tile_size": 1024, "overlap": 128, "min_size": 0, "max_size": None},
+    "interactive": {"multimask_output": True},
+    "concept": {"min_score": 0.0},
+}
+
+
+def _deep_merge(base: dict, override: dict) -> dict:
+    out = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _deep_merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
+@dataclass
+class Settings:
+    database_url: str = ""
+    data_dir: Path = Path("./data")
+    hf_token: str | None = None
+    tunables: dict[str, Any] = field(default_factory=lambda: dict(DEFAULT_SETTINGS))
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        tunables = dict(DEFAULT_SETTINGS)
+        settings_path = os.environ.get("SETTINGS_PATH", "config/settings.yaml")
+        if Path(settings_path).exists():
+            with open(settings_path) as f:
+                loaded = yaml.safe_load(f) or {}
+            tunables = _deep_merge(tunables, loaded)
+        return cls(
+            database_url=os.environ.get("DATABASE_URL", ""),
+            data_dir=Path(os.environ.get("DATA_DIR", "./data")),
+            hf_token=os.environ.get("HF_TOKEN") or None,
+            tunables=tunables,
+        )
+
+    @property
+    def model(self) -> dict[str, Any]:
+        return self.tunables["model"]
+
+    @property
+    def tiling(self) -> dict[str, Any]:
+        return self.tunables["tiling"]
+
+    @property
+    def interactive(self) -> dict[str, Any]:
+        return self.tunables["interactive"]
+
+    @property
+    def concept(self) -> dict[str, Any]:
+        return self.tunables["concept"]
+
+    def logits_dir(self) -> Path:
+        return self.data_dir / "logits"
+
+    def outputs_dir(self) -> Path:
+        return self.data_dir / "outputs"

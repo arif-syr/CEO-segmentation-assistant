@@ -1,0 +1,200 @@
+"""SamGeoBackend — the one real Backend, wrapping samgeo's SamGeo3.
+
+Built against signatures verified in the samgeo checkout (samgeo3.py):
+  SamGeo3(backend="meta", model_id=..., enable_inst_interactivity=True)
+  predict_inst(point_coords, point_labels, box, mask_input, multimask_output,
+               point_crs, box_crs) -> (masks CxHxW, scores C, logits Cx256x256)
+  generate_masks(prompt, min_size, max_size)  # populates .masks/.scores
+  generate_masks_tiled(source, prompt, output, tile_size, overlap, ...)
+  raster_to_vector(raster, vector)
+
+NOT executed anywhere in the test suite — tests inject a mock Backend. This
+class is first exercised when the api container runs with a GPU and HF_TOKEN
+(gated facebook/sam3 weights download on first load()).
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+from typing import Any, TYPE_CHECKING
+
+from ..geo import mask_to_geojson, read_raster_transform
+from .base import Backend, InstanceResult
+
+if TYPE_CHECKING:
+    import numpy as np
+
+    from ..repository import ImageRecord
+
+
+class SamGeoBackend(Backend):
+    def __init__(self, settings):
+        self._settings = settings
+        self._sam = None
+        self._lock = threading.Lock()
+        self._current_source: str | None = None
+
+    # -- lifecycle ---------------------------------------------------------
+
+    def load(self) -> None:
+        if self._sam is not None:
+            return
+        if self._settings.hf_token:
+            # samgeo/sam3 fetch the gated facebook/sam3 checkpoint via
+            # huggingface_hub, which reads HF_TOKEN from the environment.
+            os.environ.setdefault("HF_TOKEN", self._settings.hf_token)
+        from samgeo import SamGeo3  # heavy import (torch, sam3) — deferred
+
+        model_cfg = self._settings.model
+        self._sam = SamGeo3(
+            backend=model_cfg.get("samgeo_backend", "meta"),
+            model_id=model_cfg.get("model_id", "facebook/sam3"),
+            enable_inst_interactivity=True,
+        )
+        adapter_ref = model_cfg.get("adapter_ref")
+        if adapter_ref:
+            self._load_adapter(adapter_ref)
+
+    def _load_adapter(self, adapter_ref: str) -> None:
+        """Load LoRA adapter weights (published by services/finetune) on top
+        of the base checkpoint.
+
+        `adapter_ref` is "repo_id@run-<run_id>" as recorded in
+        training_runs.hf_checkpoint_ref by `seg-finetune publish` (which
+        uploads to runs/<run_id>/ and tags the commit). Injecting the same
+        LoRA modules and loading the published weights keeps checkpoint
+        selection a config value, not a code change.
+        """
+        from pathlib import Path
+
+        from huggingface_hub import snapshot_download
+
+        from finetune.lora import apply_lora_state  # services/finetune, installed in the image
+
+        repo_id, _, revision = adapter_ref.partition("@")
+        local_dir = Path(snapshot_download(repo_id=repo_id, revision=revision or None))
+        adapter_dir = local_dir
+        if revision.startswith("run-"):
+            per_run = local_dir / "runs" / revision.removeprefix("run-")
+            if per_run.is_dir():
+                adapter_dir = per_run
+        # SamGeo3 (meta backend) keeps the sam3 model at .model (samgeo3.py:321)
+        self._sam.model = apply_lora_state(self._sam.model, adapter_dir)
+
+    @property
+    def loaded(self) -> bool:
+        return self._sam is not None
+
+    # -- helpers -----------------------------------------------------------
+
+    def _require_sam(self):
+        if self._sam is None:
+            raise RuntimeError("backend not loaded; wait for /healthz to report ready")
+        return self._sam
+
+    def _set_image(self, image: "ImageRecord") -> None:
+        if self._current_source != image.source_uri:
+            self._require_sam().set_image(image.source_uri)
+            self._current_source = image.source_uri
+
+    def _transform_for(self, image: "ImageRecord"):
+        # PNGs (crs is NULL) stay in pixel space — identity transform.
+        if image.kind == "geotiff" and image.crs:
+            return read_raster_transform(image.source_uri)
+        return None
+
+    # -- inference ---------------------------------------------------------
+
+    def predict_interactive(
+        self,
+        image: "ImageRecord",
+        points: list[tuple[float, float]] | None,
+        point_labels: list[int] | None,
+        box: list[float] | None,
+        mask_input: "np.ndarray | None",
+        coord_space: str,
+        multimask_output: bool = True,
+    ) -> InstanceResult:
+        import numpy as np
+
+        sam = self._require_sam()
+        with self._lock:
+            self._set_image(image)
+            # lonlat is only meaningful for georeferenced sources; the route
+            # rejects lonlat-on-PNG before we ever get here.
+            crs = "EPSG:4326" if coord_space == "lonlat" else None
+            masks, scores, logits = sam.predict_inst(
+                point_coords=[list(p) for p in points] if points else None,
+                point_labels=list(point_labels) if point_labels else None,
+                box=box,
+                mask_input=mask_input,
+                multimask_output=multimask_output,
+                point_crs=crs,
+                box_crs=crs if box is not None else None,
+            )
+
+        best = int(np.argmax(scores))
+        geometry = mask_to_geojson(masks[best], transform=self._transform_for(image))
+        if geometry is None:
+            raise ValueError("model returned an empty mask for this prompt")
+        return InstanceResult(
+            geometry=geometry,
+            score=float(scores[best]),
+            # keep the leading axis so it can be fed back as mask_input (1xHxW)
+            logits=np.asarray(logits[best : best + 1]),
+        )
+
+    def predict_concept(self, image: "ImageRecord", text: str) -> list[InstanceResult]:
+        import numpy as np
+
+        sam = self._require_sam()
+        concept_cfg = self._settings.concept
+        with self._lock:
+            self._set_image(image)
+            # generate_masks populates sam.masks / sam.scores as numpy arrays
+            # (its return value is not the mask list, verified in samgeo3.py).
+            sam.generate_masks(prompt=text, quiet=True)
+            masks = sam.masks
+            scores = sam.scores
+
+        transform = self._transform_for(image)
+        results: list[InstanceResult] = []
+        min_score = concept_cfg.get("min_score") or 0.0
+        for i in range(len(masks)):
+            score = float(scores[i]) if scores is not None and len(scores) > i else None
+            if score is not None and score < min_score:
+                continue
+            geometry = mask_to_geojson(np.asarray(masks[i]), transform=transform)
+            if geometry is None:
+                continue
+            results.append(InstanceResult(geometry=geometry, score=score))
+        return results
+
+    def run_tiled(
+        self,
+        image: "ImageRecord",
+        text: str,
+        tile_size: int,
+        overlap: int,
+        output_dir: str,
+    ) -> dict[str, Any]:
+        sam = self._require_sam()
+        os.makedirs(output_dir, exist_ok=True)
+        mask_raster = os.path.join(output_dir, "masks.tif")
+        vector_path = os.path.join(output_dir, "masks.geojson")
+        with self._lock:
+            # generate_masks_tiled requires a file source and handles GeoTIFFs
+            # natively; for PNGs samgeo still tiles in pixel space (tiling is
+            # about not downsampling, independent of georeferencing).
+            sam.generate_masks_tiled(
+                source=image.source_uri,
+                prompt=text,
+                output=mask_raster,
+                tile_size=tile_size,
+                overlap=overlap,
+                min_size=self._settings.tiling.get("min_size", 0),
+                max_size=self._settings.tiling.get("max_size"),
+            )
+            sam.raster_to_vector(mask_raster, vector_path)
+        return {"mask_raster_uri": mask_raster, "vector_uri": vector_path}

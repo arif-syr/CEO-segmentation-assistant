@@ -1,0 +1,93 @@
+# NOTE: nothing here has been brought up in the authoring session — validate
+# with `docker compose config`, then `docker compose up storage api` once you
+# have HF_TOKEN and a GPU (see README.md "Running it for real").
+#
+# The `ui` service (Gradio) is deliberately absent: it is build-order step 8
+# and has not been built yet.
+
+services:
+  storage:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-segsvc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-segmentation}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Init SQL runs only on first boot of an empty data dir, in filename order.
+      - ./services/storage/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-segsvc} -d ${POSTGRES_DB:-segmentation}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set in .env}
+      HF_TOKEN: ${HF_TOKEN:-}
+      SETTINGS_PATH: /config/settings.yaml
+      DATA_DIR: /data
+    volumes:
+      - ./config:/config:ro
+      - ${DATA_DIR:-./data}:/data
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      storage:
+        condition: service_healthy
+    # /healthz reports "loading" until SAM-3 weights are on the GPU; give the
+    # cold start room before Docker declares the container unhealthy.
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/healthz | grep -q ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 120s
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  # Not started by default: training jobs are triggered explicitly
+  # (`docker compose --profile finetune run finetune <subcommand>`),
+  # never on plain `docker compose up`.
+  finetune:
+    profiles: [finetune]
+    build:
+      context: .
+      dockerfile: services/finetune/Dockerfile
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set in .env}
+      HF_TOKEN: ${HF_TOKEN:-}
+      HF_ADAPTER_REPO: ${HF_ADAPTER_REPO:-}
+      SETTINGS_PATH: /config/settings.yaml
+      DATA_DIR: /data
+      SLURM_SSH_HOST: ${SLURM_SSH_HOST:-}
+      SLURM_PARTITION: ${SLURM_PARTITION:-}
+      SLURM_ACCOUNT: ${SLURM_ACCOUNT:-}
+      SLURM_QOS: ${SLURM_QOS:-}
+    volumes:
+      - ./config:/config:ro
+      - ${DATA_DIR:-./data}:/data
+    depends_on:
+      storage:
+        condition: service_healthy
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+volumes:
+  pgdata:

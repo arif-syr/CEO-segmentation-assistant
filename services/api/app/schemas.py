@@ -1,0 +1,174 @@
+"""Pydantic request/response schemas for the segmentation API."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, Field, model_validator
+
+
+# ---------------------------------------------------------------------------
+# Images
+# ---------------------------------------------------------------------------
+
+class ImageRegisterRequest(BaseModel):
+    source_uri: str = Field(description="Path to the image file, visible to the API service")
+    kind: Literal["geotiff", "png"] | None = Field(
+        default=None,
+        description="Optional; inferred from the file when omitted",
+    )
+
+
+class ImageResponse(BaseModel):
+    image_id: UUID
+    source_uri: str
+    kind: Literal["geotiff", "png"]
+    crs: str | None
+    width: int | None
+    height: int | None
+    checksum: str | None
+
+
+# ---------------------------------------------------------------------------
+# Segmentation
+# ---------------------------------------------------------------------------
+
+class PointPrompt(BaseModel):
+    x: float
+    y: float
+    label: Literal[0, 1] = 1  # 1 = foreground, 0 = background
+
+
+class InteractiveSegmentRequest(BaseModel):
+    image_id: UUID
+    points: list[PointPrompt] = Field(default_factory=list)
+    box: list[float] | None = Field(
+        default=None, description="[xmin, ymin, xmax, ymax]", min_length=4, max_length=4
+    )
+    prior_annotation_id: UUID | None = Field(
+        default=None,
+        description="Reload that annotation's low-res logits as a mask prompt (refinement loop)",
+    )
+    coord_space: Literal["pixel", "lonlat"] = "pixel"
+    label: str = Field(default="unlabeled", description="Class label to record on the annotation")
+
+    @model_validator(mode="after")
+    def _needs_a_prompt(self) -> "InteractiveSegmentRequest":
+        if not self.points and self.box is None:
+            raise ValueError("provide at least one point or a box")
+        return self
+
+
+class ExemplarRef(BaseModel):
+    annotation_id: UUID | None = None
+    box: list[float] | None = Field(default=None, min_length=4, max_length=4)
+
+
+class ConceptSegmentRequest(BaseModel):
+    image_id: UUID
+    text: str | None = None
+    exemplars: list[ExemplarRef] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _needs_text_or_exemplars(self) -> "ConceptSegmentRequest":
+        if not self.text and not self.exemplars:
+            raise ValueError("provide `text` (exemplars alone are not supported)")
+        return self
+
+
+class TiledSegmentRequest(BaseModel):
+    image_id: UUID
+    text: str
+    tile_size: int | None = Field(default=None, ge=64)
+    overlap: int | None = Field(default=None, ge=0)
+
+
+class PolygonFeature(BaseModel):
+    """GeoJSON Feature carrying the polygon and scoring metadata.
+
+    Coordinates are in the image CRS for georeferenced images, otherwise raw
+    pixel coordinates — `properties.coord_space` says which; never assume
+    lon/lat without checking it.
+    """
+
+    type: Literal["Feature"] = "Feature"
+    geometry: dict[str, Any]
+    properties: dict[str, Any] = Field(default_factory=dict)
+
+
+class InteractiveSegmentResponse(BaseModel):
+    annotation_id: UUID
+    polygon: PolygonFeature
+
+
+class ConceptInstance(BaseModel):
+    annotation_id: UUID
+    polygon: PolygonFeature
+    label: str
+    score: float | None
+
+
+class ConceptSegmentResponse(BaseModel):
+    instances: list[ConceptInstance]
+
+
+class JobCreatedResponse(BaseModel):
+    job_id: UUID
+    status: str
+    poll: str
+
+
+class JobStatusResponse(BaseModel):
+    job_id: UUID
+    kind: str
+    status: Literal["queued", "running", "succeeded", "failed"]
+    result: dict[str, Any] | None = None
+    error: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Annotations
+# ---------------------------------------------------------------------------
+
+class AnnotationResponse(BaseModel):
+    annotation_id: UUID
+    image_id: UUID
+    geometry: dict[str, Any] | None
+    label: str
+    source: Literal["model", "human_correction", "human_new"]
+    prompt: dict[str, Any] | None
+    score: float | None
+    status: Literal["proposed", "accepted", "rejected"]
+    split: Literal["train", "val", "test", "unassigned"]
+    created_by: str | None
+
+
+class AnnotationUpdateRequest(BaseModel):
+    """Accept / reject / relabel / re-draw / split-assign an annotation.
+
+    Sending `geometry` marks the annotation as a human correction — that
+    distinction is what makes the table usable as training data later.
+    """
+
+    label: str | None = None
+    status: Literal["proposed", "accepted", "rejected"] | None = None
+    split: Literal["train", "val", "test", "unassigned"] | None = None
+    geometry: dict[str, Any] | None = Field(
+        default=None, description="GeoJSON Polygon or MultiPolygon replacing the stored geometry"
+    )
+    created_by: str | None = None
+
+
+class AnnotationCreateRequest(BaseModel):
+    """Register a fully human-drawn annotation (source='human_new')."""
+
+    image_id: UUID
+    geometry: dict[str, Any]
+    label: str
+    split: Literal["train", "val", "test", "unassigned"] = "unassigned"
+    created_by: str | None = None
+
+
+class HealthResponse(BaseModel):
+    status: Literal["ready", "loading"]
