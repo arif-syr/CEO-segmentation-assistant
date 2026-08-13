@@ -185,4 +185,5 @@ class AnnotationCreateRequest(BaseModel):
 
 
 class HealthResponse(BaseModel):
-    status: Literal["ready", "loading"]
+    status: Literal["ready", "loading", "error"]
+    error: str | None = None

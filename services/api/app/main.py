@@ -50,11 +50,21 @@ def create_app(
         settings.logits_dir().mkdir(parents=True, exist_ok=True)
         settings.outputs_dir().mkdir(parents=True, exist_ok=True)
 
+        app.state.load_error = None
+
+        async def _load_backend() -> None:
+            try:
+                await asyncio.to_thread(app.state.backend.load)
+            except Exception as exc:
+                logger.exception("backend failed to load")
+                app.state.load_error = str(exc)
+
         load_task: asyncio.Task | None = None
         if not app.state.backend.loaded:
             # Weight loading (and, on first run, the gated checkpoint download —
-            # needs HF_TOKEN) happens off the event loop; /healthz stays "loading".
-            load_task = asyncio.create_task(asyncio.to_thread(app.state.backend.load))
+            # needs HF_TOKEN) happens off the event loop; /healthz stays "loading"
+            # until it succeeds, or reports "error" if load() raises.
+            load_task = asyncio.create_task(_load_backend())
         try:
             yield
         finally:
