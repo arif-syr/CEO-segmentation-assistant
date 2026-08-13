@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+from pathlib import Path
 from typing import Any
 
 import gradio as gr
@@ -63,6 +65,83 @@ def feature_rings(polygon_feature: dict, source_uri: str) -> list:
     )
 
 
+# Extensions the API can register. JPEGs are deliberately excluded: the schema
+# only knows 'geotiff' and 'png', and calling a JPEG a PNG would be a lie —
+# they are reported as skipped rather than silently mislabelled.
+REGISTERABLE_SUFFIXES = {".tif", ".tiff", ".gtiff", ".png"}
+SKIPPABLE_SUFFIXES = {".jpg", ".jpeg", ".webp", ".bmp"}
+
+
+def tiled_readiness(image: dict) -> tuple[bool, str]:
+    """Can this image be swept tile-by-tile, and how do we say so plainly?
+
+    samgeo's tiled sweep operates on geographic windows and rejects anything
+    without georeferencing. Checking here means the refusal is explained before
+    a job is created, instead of surfacing later as a failed job.
+    """
+    name = os.path.basename(image["source_uri"])
+    if image["kind"] != "geotiff":
+        return False, (
+            f"{name} is a {image['kind'].upper()} with no georeferencing. "
+            "Tiled sweeps operate on geographic windows and need a GeoTIFF — "
+            "use the Segment tab for point and box prompts on this image."
+        )
+    return True, (
+        f"{name} — GeoTIFF, {image['crs']}, "
+        f"{image['width']}×{image['height']}. Ready to sweep."
+    )
+
+
+def images_dir() -> Path:
+    """Where source images live, inside the shared /data volume."""
+    return Path(os.environ.get("UI_IMAGES_DIR", "/data/images"))
+
+
+def discover_unregistered(client: ApiClient, directory: Path | None = None):
+    """Files sitting in the images folder that the API doesn't know about.
+
+    Returns (to_register, skipped). Lets the image list reflect the folder
+    without anyone typing container paths by hand.
+    """
+    directory = directory or images_dir()
+    if not directory.is_dir():
+        return [], []
+    known = {img["source_uri"] for img in client.list_images()}
+    to_register, skipped = [], []
+    for path in sorted(directory.iterdir()):
+        if not path.is_file() or str(path) in known:
+            continue
+        suffix = path.suffix.lower()
+        if suffix in REGISTERABLE_SUFFIXES:
+            to_register.append(path)
+        elif suffix in SKIPPABLE_SUFFIXES:
+            skipped.append(path)
+    return to_register, skipped
+
+
+def sync_images(client: ApiClient, directory: Path | None = None) -> tuple[list[dict], str]:
+    """Register anything new on disk, then return the full list and a note."""
+    to_register, skipped = discover_unregistered(client, directory)
+    registered, failed = [], []
+    for path in to_register:
+        try:
+            registered.append(client.register_image(str(path)))
+        except ApiError as exc:
+            failed.append(f"{path.name}: {exc.detail}")
+
+    notes = []
+    if registered:
+        notes.append(f"registered {len(registered)} new image(s)")
+    if skipped:
+        notes.append(
+            f"skipped {len(skipped)} unsupported file(s) "
+            f"({', '.join(p.name for p in skipped[:3])}) — only GeoTIFF and PNG are supported"
+        )
+    if failed:
+        notes.append("failed: " + "; ".join(failed))
+    return client.list_images(), "; ".join(notes)
+
+
 # ---------------------------------------------------------------------------
 # App
 # ---------------------------------------------------------------------------
@@ -78,6 +157,9 @@ def create_ui(client: ApiClient) -> gr.Blocks:
         last_annotation = gr.State(None)   # last proposed annotation id
         accepted_annotation = gr.State(None)  # last accepted annotation id
         suggestion_ids = gr.State([])      # annotation ids from /segment/concept
+        # Pixel rings of the current suggestions, kept so a later interactive
+        # click can redraw them instead of wiping them off the canvas.
+        suggestion_rings = gr.State([])
 
         with gr.Row():
             health_box = gr.Textbox(label="API status", interactive=False, scale=1)
@@ -94,14 +176,14 @@ def create_ui(client: ApiClient) -> gr.Blocks:
         with gr.Tab("Segment"):
             with gr.Row():
                 with gr.Column(scale=1):
-                    path_box = gr.Textbox(
-                        label="Image path (as seen by the API, e.g. /data/scene.tif)"
+                    upload = gr.File(
+                        label="Add image (GeoTIFF or PNG)",
+                        file_types=[".tif", ".tiff", ".png"],
                     )
-                    register_btn = gr.Button("Register image")
                     image_dropdown = gr.Dropdown(
                         label="Registered images", choices=[], interactive=True
                     )
-                    refresh_btn = gr.Button("Refresh list")
+                    refresh_btn = gr.Button("Rescan image folder")
                     click_mode = gr.Radio(
                         ["foreground", "background"],
                         value="foreground",
@@ -115,48 +197,86 @@ def create_ui(client: ApiClient) -> gr.Blocks:
                     accept_btn = gr.Button("Accept last mask with label", variant="primary")
                     with gr.Group():
                         gr.Markdown(
-                            "**Find similar** — uses the last *accepted* mask as a "
-                            "visual exemplar (text optional)"
+                            "**Find similar** — finds every matching instance in the "
+                            "image. Give a word, tick the exemplar box to also show "
+                            "SAM-3 the last mask you accepted, or do both (the word "
+                            "names the concept, the exemplar shows what you mean)."
                         )
-                        concept_text = gr.Textbox(label="Optional text, e.g. 'agricultural field'")
-                        use_exemplar = gr.Checkbox(label="Use accepted mask as exemplar", value=True)
+                        concept_text = gr.Textbox(label="Text, e.g. 'agricultural field'")
+                        use_exemplar = gr.Checkbox(
+                            label="Also use the last accepted mask as an example",
+                            value=False,
+                        )
                         similar_btn = gr.Button("Find similar instances")
                         accept_all_btn = gr.Button("Accept all suggestions")
+                        clear_suggestions_btn = gr.Button("Clear suggestions")
                     status_box = gr.Textbox(label="Status", interactive=False, lines=2)
                 with gr.Column(scale=3):
                     display = gr.Image(label="Image (click to segment)", interactive=False)
 
             def on_refresh():
-                images = client.list_images()
-                return gr.update(choices=[image_choice(i) for i in images])
-
-            def on_register(path: str):
+                """Register anything new in the images folder, then list."""
                 try:
-                    image = client.register_image(path.strip())
+                    images, note = sync_images(client)
                 except ApiError as exc:
-                    return gr.update(), f"register failed: {exc.detail}"
-                return on_refresh(), f"registered {image['image_id']} ({image['kind']})"
+                    return gr.update(), f"could not list images: {exc.detail}"
+                choices = [image_choice(i) for i in images]
+                return gr.update(choices=choices), note or f"{len(choices)} image(s)"
+
+            def on_upload(file_obj):
+                """Copy an uploaded file into the shared images folder and
+                register it — no container paths to type."""
+                if file_obj is None:
+                    return gr.update(), gr.update(), "no file selected"
+                source = Path(getattr(file_obj, "name", file_obj))
+                target_dir = images_dir()
+                try:
+                    target_dir.mkdir(parents=True, exist_ok=True)
+                    target = target_dir / source.name
+                    if not target.exists():
+                        shutil.copyfile(source, target)
+                except OSError as exc:
+                    return gr.update(), gr.update(), f"could not save upload: {exc}"
+
+                try:
+                    image = client.register_image(str(target))
+                except ApiError as exc:
+                    return gr.update(), gr.update(), f"register failed: {exc.detail}"
+
+                images = client.list_images()
+                choices = [image_choice(i) for i in images]
+                selected = next(
+                    (c for c in choices if choice_to_image_id(c) == image["image_id"]),
+                    None,
+                )
+                # auto-select the freshly uploaded image so it is ready to click
+                return (
+                    gr.update(choices=choices, value=selected),
+                    None,
+                    f"added {target.name} ({image['kind']}) — selected",
+                )
 
             def on_select(choice: str):
                 if not choice:
-                    return None, None, [], None, None, "", None
+                    return None, None, [], None, None, [], [], "", None
                 image = client.get_image(choice_to_image_id(choice))
                 try:
                     rgb = render_to_rgb(image["source_uri"])
-                except FileNotFoundError as exc:
-                    return None, None, [], None, None, str(exc), None
+                except (FileNotFoundError, ImportError, OSError) as exc:
+                    return None, None, [], None, None, [], [], f"cannot display: {exc}", None
                 crs_note = image["crs"] or "no CRS — pixel coordinates only"
                 message = (
                     f"loaded {image['source_uri']} "
                     f"({image['width']}×{image['height']}, {crs_note})"
                 )
-                return image, rgb, [], None, None, message, rgb
+                return image, rgb, [], None, None, [], [], message, rgb
 
             def on_click(
                 image: dict | None,
                 rgb,
                 points: list[dict],
                 last_id: str | None,
+                existing_rings: list,
                 mode: str,
                 refine: bool,
                 label: str,
@@ -178,18 +298,33 @@ def create_ui(client: ApiClient) -> gr.Blocks:
                 except ApiError as exc:
                     return gr.update(), points[:-1], last_id, f"segment failed: {exc.detail}"
                 rings = feature_rings(result["polygon"], image["source_uri"])
+                # Draw any outstanding "find similar" suggestions underneath the
+                # new mask. Previously only the new polygon was drawn, so a single
+                # click made a whole set of suggestions appear to vanish (they were
+                # never deleted — just no longer painted).
                 overlaid = draw_polygons(
-                    rgb, [rings], [(p["x"], p["y"], p["label"]) for p in points]
+                    rgb,
+                    list(existing_rings or []) + [rings],
+                    [(p["x"], p["y"], p["label"]) for p in points],
                 )
                 score = result["polygon"]["properties"].get("score")
                 message = (
                     f"proposed {result['annotation_id']} (score {score}); "
                     "click again to correct, or accept"
                 )
+                if existing_rings:
+                    message += f" — {len(existing_rings)} suggestion(s) still shown"
                 return overlaid, points, result["annotation_id"], message
 
-            def on_clear(rgb):
-                return rgb, [], None, "points cleared — next click starts a new object"
+            def on_clear(rgb, existing_rings: list):
+                """Start a new object, but keep any suggestions on screen."""
+                canvas = (
+                    draw_polygons(rgb, list(existing_rings)) if existing_rings else rgb
+                )
+                return canvas, [], None, "points cleared — next click starts a new object"
+
+            def on_clear_suggestions(rgb):
+                return rgb, [], [], "suggestions cleared"
 
             def on_accept(last_id: str | None, label: str):
                 if not last_id:
@@ -210,11 +345,22 @@ def create_ui(client: ApiClient) -> gr.Blocks:
                 exemplar: bool,
             ):
                 if image is None or rgb is None:
-                    return gr.update(), [], "select an image first"
+                    return gr.update(), [], [], "select an image first"
+                if exemplar and not accepted_id:
+                    # Be explicit rather than silently falling back to text-only,
+                    # which is what made this feature so confusing.
+                    if not text:
+                        return gr.update(), [], [], (
+                            "tick-box is on but nothing has been accepted yet — "
+                            "accept a mask first, or type some text"
+                        )
+                    return_note = " (no accepted mask yet, so text only)"
+                else:
+                    return_note = ""
                 exemplar_ids = [accepted_id] if (exemplar and accepted_id) else None
                 if not text and not exemplar_ids:
-                    return gr.update(), [], (
-                        "provide text, or accept a mask first to use it as an exemplar"
+                    return gr.update(), [], [], (
+                        "type some text, or accept a mask and tick the example box"
                     )
                 try:
                     result = client.segment_concept(
@@ -223,14 +369,20 @@ def create_ui(client: ApiClient) -> gr.Blocks:
                         exemplar_annotation_ids=exemplar_ids,
                     )
                 except ApiError as exc:
-                    return gr.update(), [], f"concept failed: {exc.detail}"
+                    return gr.update(), [], [], f"find similar failed: {exc.detail}"
                 instances = result["instances"]
                 all_rings = [
                     feature_rings(i["polygon"], image["source_uri"]) for i in instances
                 ]
                 overlaid = draw_polygons(rgb, all_rings)
                 ids = [i["annotation_id"] for i in instances]
-                return overlaid, ids, f"{len(ids)} suggestion(s) proposed (not yet accepted)"
+                how = "text + example" if (text and exemplar_ids) else (
+                    "example" if exemplar_ids else "text"
+                )
+                return overlaid, ids, all_rings, (
+                    f"{len(ids)} suggestion(s) from {how}{return_note} — "
+                    "not yet accepted"
+                )
 
             def on_accept_all(ids: list[str], label: str):
                 if not ids:
@@ -240,22 +392,23 @@ def create_ui(client: ApiClient) -> gr.Blocks:
                                              label=label or "unlabeled")
                 return f"accepted {len(ids)} suggestion(s) as {label!r}"
 
-            register_btn.click(on_register, inputs=path_box,
-                               outputs=[image_dropdown, status_box])
-            refresh_btn.click(on_refresh, outputs=image_dropdown)
+            upload.upload(on_upload, inputs=upload,
+                          outputs=[image_dropdown, upload, status_box])
+            refresh_btn.click(on_refresh, outputs=[image_dropdown, status_box])
             image_dropdown.change(
                 on_select,
                 inputs=image_dropdown,
                 outputs=[image_meta, base_rgb, points_state, last_annotation,
-                         accepted_annotation, status_box, display],
+                         accepted_annotation, suggestion_ids, suggestion_rings,
+                         status_box, display],
             )
             display.select(
                 on_click,
                 inputs=[image_meta, base_rgb, points_state, last_annotation,
-                        click_mode, refine_check, label_box],
+                        suggestion_rings, click_mode, refine_check, label_box],
                 outputs=[display, points_state, last_annotation, status_box],
             )
-            clear_btn.click(on_clear, inputs=base_rgb,
+            clear_btn.click(on_clear, inputs=[base_rgb, suggestion_rings],
                             outputs=[display, points_state, last_annotation, status_box])
             accept_btn.click(on_accept, inputs=[last_annotation, label_box],
                              outputs=[accepted_annotation, status_box])
@@ -263,15 +416,30 @@ def create_ui(client: ApiClient) -> gr.Blocks:
                 on_similar,
                 inputs=[image_meta, base_rgb, accepted_annotation, concept_text,
                         use_exemplar],
-                outputs=[display, suggestion_ids, status_box],
+                outputs=[display, suggestion_ids, suggestion_rings, status_box],
             )
             accept_all_btn.click(on_accept_all, inputs=[suggestion_ids, label_box],
                                  outputs=status_box)
+            clear_suggestions_btn.click(
+                on_clear_suggestions,
+                inputs=base_rgb,
+                outputs=[display, suggestion_ids, suggestion_rings, status_box],
+            )
 
         with gr.Tab("Full scene (tiled)"):
             gr.Markdown(
                 "Runs a sliding-window text-prompt sweep over the whole scene "
-                "as a background job — no downsampling, no HTTP timeout."
+                "as a background job — no downsampling, no HTTP timeout.\n\n"
+                "**Requires a georeferenced GeoTIFF.** Tiling works in geographic "
+                "windows, so a plain PNG cannot be swept."
+            )
+            with gr.Row():
+                tiled_image_dropdown = gr.Dropdown(
+                    label="Image to sweep", choices=[], interactive=True, scale=3
+                )
+                tiled_refresh_btn = gr.Button("Refresh", scale=0)
+            tiled_image_note = gr.Textbox(
+                label="Selected image", interactive=False, lines=1
             )
             tiled_text = gr.Textbox(label="Text prompt", value="field")
             with gr.Row():
@@ -282,9 +450,35 @@ def create_ui(client: ApiClient) -> gr.Blocks:
             poll_btn = gr.Button("Poll job")
             job_status_box = gr.Textbox(label="Job status", interactive=False, lines=6)
 
-            def on_tiled(image: dict | None, text: str, tile: float, over: float):
-                if image is None:
-                    return "", "select an image on the Segment tab first"
+            def on_tiled_refresh():
+                try:
+                    images, _ = sync_images(client)
+                except ApiError as exc:
+                    return gr.update(), f"could not list images: {exc.detail}"
+                return gr.update(choices=[image_choice(i) for i in images]), ""
+
+            def describe_tiled_choice(choice: str) -> str:
+                """Say plainly which image is selected and whether it can be swept."""
+                if not choice:
+                    return "no image selected"
+                try:
+                    image = client.get_image(choice_to_image_id(choice))
+                except ApiError as exc:
+                    return f"could not load image: {exc.detail}"
+                return tiled_readiness(image)[1]
+
+            def on_tiled(choice: str, text: str, tile: float, over: float):
+                if not choice:
+                    return "", "pick an image to sweep first"
+                try:
+                    image = client.get_image(choice_to_image_id(choice))
+                except ApiError as exc:
+                    return "", f"could not load image: {exc.detail}"
+                # Refuse before creating a job, so the reason is visible up front
+                # rather than as a failed job the user has to go and poll for.
+                ready, note = tiled_readiness(image)
+                if not ready:
+                    return "", note
                 try:
                     job = client.segment_tiled(
                         image["image_id"], text, int(tile), int(over)
@@ -301,9 +495,20 @@ def create_ui(client: ApiClient) -> gr.Blocks:
                 except ApiError as exc:
                     return f"poll failed: {exc.detail}"
 
-            tiled_btn.click(on_tiled, inputs=[image_meta, tiled_text, tile_size, overlap],
-                            outputs=[job_id_box, job_status_box])
+            tiled_btn.click(
+                on_tiled,
+                inputs=[tiled_image_dropdown, tiled_text, tile_size, overlap],
+                outputs=[job_id_box, job_status_box],
+            )
             poll_btn.click(on_poll, inputs=job_id_box, outputs=job_status_box)
+            tiled_refresh_btn.click(
+                on_tiled_refresh, outputs=[tiled_image_dropdown, tiled_image_note]
+            )
+            tiled_image_dropdown.change(
+                describe_tiled_choice,
+                inputs=tiled_image_dropdown,
+                outputs=tiled_image_note,
+            )
 
         with gr.Tab("Annotations"):
             gr.Markdown(
@@ -359,7 +564,11 @@ def create_ui(client: ApiClient) -> gr.Blocks:
             split_btn.click(on_split, inputs=[edit_id, edit_split], outputs=edit_status)
             reject_btn.click(on_reject, inputs=edit_id, outputs=edit_status)
 
+        # Populate both image pickers on page load, registering anything new in
+        # the images folder — no manual "register path then refresh" dance.
         demo.load(on_health, outputs=health_box)
+        demo.load(on_refresh, outputs=[image_dropdown, status_box])
+        demo.load(on_tiled_refresh, outputs=[tiled_image_dropdown, tiled_image_note])
 
     return demo
 

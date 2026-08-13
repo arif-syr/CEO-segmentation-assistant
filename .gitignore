@@ -24,3 +24,6 @@ tensorboard/
 # Vendored sam3 keeps its own junk out via its checkout; ignore its build residue
 vendor/sam3/build/
 vendor/sam3/**/*.egg-info/
+
+# Local database dumps
+backups/

@@ -47,6 +47,7 @@ def create_app(
         app.state.job_runner = JobRunner(
             app.state.repo, app.state.backend, app.state.gpu_lock, settings
         )
+        settings.images_dir().mkdir(parents=True, exist_ok=True)
         settings.logits_dir().mkdir(parents=True, exist_ok=True)
         settings.outputs_dir().mkdir(parents=True, exist_ok=True)
 

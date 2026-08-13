@@ -10,21 +10,48 @@ Built from the spec in `SAM-chatbot/BUILD_PROMPT.md`; open questions live in
 `SAM-chatbot/to-be-decided.md` (CEO data format → `DatasetSource` seam;
 remote training cluster → `TrainingBackend` seam).
 
-## ⚠️ What has and hasn't been run
+## What works today
 
-This codebase was written under a hard constraint: **no model downloads, no
-model execution, no GPU time, no Hugging Face Hub calls.** Concretely:
+The inference half is **running and proven**: SAM-3 weights load on the local GPU,
+interactive point prompting, text-prompt concept search, and exemplar-based "find
+similar" all work against real imagery, with every proposal persisted to PostGIS.
 
-| Verified in the authoring session | NOT yet executed (needs you) |
+| Exercised for real | Not yet run |
 |---|---|
-| 87 unit/integration tests (model layer mocked, DB in-memory-faked) | `docker compose up` of any service |
-| `py_compile` of all Python; `docker compose config`; YAML validity | Real SAM-3 inference (SamGeoBackend), incl. the exemplar path |
-| COCO export end-to-end with fixture rows, incl. CRS→pixel conversion | A real training run, held-out eval, adapter extraction |
-| Local/SLURM training command shapes vs the vendored `train.py` CLI | HF Hub publish; PostgresRepository against live PostGIS |
-| UI helpers (HTTP client, raster rendering, overlays, Blocks build) | The UI against a live API (browser session) |
+| SAM-3 weight load; `/healthz` ready contract | A training run (`seg-finetune train`) |
+| Interactive point prompts + logits refinement loop | Adapter extraction, held-out eval, HF Hub publish |
+| Text and exemplar `/segment/concept` | `SlurmBackend` (stub — see `to-be-decided.md` §B) |
+| Full-scene tiled sweeps on GeoTIFF | CEO label import (`to-be-decided.md` §A) |
+| `PostgresRepository` against live PostGIS | |
 
-Code paths that need weights/GPU/network are complete and carry a
-`NOT executed in the authoring session` marker in their docstrings.
+Fine-tuning code is complete and unit-tested (dataset export runs end-to-end on
+fixtures), but no checkpoint has been trained yet — there isn't enough accepted
+annotation volume to make one meaningful.
+
+## Inspecting the data
+
+Two tools, for two different questions.
+
+**"What rows are in the database?"** — Adminer, opt-in so it never starts by default:
+
+```bash
+docker compose --profile tools up -d adminer   # → http://localhost:8080
+```
+Log in with System `PostgreSQL`, Server `storage`, and the `POSTGRES_*` credentials
+from `.env`.
+
+**"Do these polygons actually line up with the imagery?"** — **QGIS**, which is the
+right tool and worth the install. It speaks PostGIS natively: *Layer → Add Layer →
+Add PostGIS Layer*, connect to `localhost:5432`, and add the `annotations` table.
+It will draw the geometries on a map, over your GeoTIFF, so you can see whether a
+mask is genuinely following a field boundary. A table view cannot tell you that.
+
+Quick counts without leaving the terminal:
+
+```bash
+docker exec segmentation-service-storage-1 psql -U segsvc -d segmentation \
+  -c "SELECT prompt->>'type' AS prompt, status, count(*) FROM annotations GROUP BY 1,2 ORDER BY 3 DESC;"
+```
 
 ## Layout
 
@@ -42,7 +69,14 @@ services/
                          evaluate → publish  (tests: services/finetune/tests)
 vendor/sam3/             pinned facebookresearch/sam3 checkout (see VENDORED.md)
 docs/                    architecture.md (plain-English report) + SVG diagrams
+data/                    runtime volume, mounted into api/ui/finetune at /data
+  images/                source imagery — drop files here and they self-register
+  logits/                saved low-res masks, for the click-refinement loop
+  outputs/               tiled job artifacts, one folder per job
 ```
+
+Drop a GeoTIFF or PNG into `data/images/` and it appears in the UI on the next
+page load or "Rescan image folder" — no path typing, no manual registration.
 
 ## Running the tests (no GPU, no network, no DB needed)
 

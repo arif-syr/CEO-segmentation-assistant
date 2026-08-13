@@ -77,6 +77,11 @@ class Settings:
     def concept(self) -> dict[str, Any]:
         return self.tunables["concept"]
 
+    def images_dir(self) -> Path:
+        """Source imagery. Kept in its own subdirectory so the data volume
+        doesn't mix user inputs with machine-generated logits and job outputs."""
+        return self.data_dir / "images"
+
     def logits_dir(self) -> Path:
         return self.data_dir / "logits"
 

@@ -54,6 +54,22 @@ services:
               count: 1
               capabilities: [gpu]
 
+  # Web UI for browsing the database. Opt-in, so it never starts by default:
+  #   docker compose --profile tools up -d adminer   →   http://localhost:8080
+  # Log in with System=PostgreSQL, Server=storage, and the POSTGRES_* values
+  # from .env. For looking at *geometry* rather than rows, use QGIS instead —
+  # see README ("Inspecting the data").
+  adminer:
+    image: adminer
+    profiles: [tools]
+    environment:
+      ADMINER_DEFAULT_SERVER: storage
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      storage:
+        condition: service_healthy
+
   ui:
     build:
       context: .

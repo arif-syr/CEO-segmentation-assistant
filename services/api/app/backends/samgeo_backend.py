@@ -28,6 +28,36 @@ if TYPE_CHECKING:
     from ..repository import ImageRecord
 
 
+# dtypes NumPy has no equivalent for; must be upcast before .numpy()
+_UNCONVERTIBLE_DTYPES = ("torch.bfloat16", "torch.float16")
+
+
+def to_numpy(tensor):
+    """Torch tensor → numpy, upcasting the half precision dtypes NumPy cannot
+    represent.
+
+    The concept/grounding path runs inside `torch.autocast(dtype=bfloat16)`, so
+    `scores` (and mask logits) come back as bfloat16. Calling `.numpy()` on one
+    raises `TypeError: Got unsupported ScalarType BFloat16` — which is exactly
+    what made every exemplar request 500 before this fix. samgeo solves the same
+    problem in its own `_tensor_to_numpy` (samgeo3.py:76-94); we mirror it here
+    rather than importing a private symbol that could be renamed.
+
+    The interactive path is unaffected — sam1_task_predictor already returns
+    float32 numpy — but routing both through here costs nothing and stops the
+    bug from reappearing.
+
+    dtype is compared by name so this stays testable without importing torch,
+    and bool masks pass through unconverted (float() would only waste memory).
+    """
+    if not hasattr(tensor, "detach"):
+        return tensor  # already a numpy array or a plain sequence
+    tensor = tensor.detach().cpu()
+    if str(tensor.dtype) in _UNCONVERTIBLE_DTYPES:
+        tensor = tensor.float()
+    return tensor.numpy()
+
+
 class SamGeoBackend(Backend):
     def __init__(self, settings):
         self._settings = settings
@@ -219,12 +249,8 @@ class SamGeoBackend(Backend):
                     box=normalized, label=bool(exemplar.positive), state=state
                 )
 
-        masks = output["masks"]        # N×1×H×W bool tensor at original size
-        scores = output["scores"]      # N
-        if hasattr(masks, "detach"):
-            masks = masks.detach().cpu().numpy()
-        if hasattr(scores, "detach"):
-            scores = scores.detach().cpu().numpy()
+        masks = to_numpy(output["masks"])    # N×1×H×W bool at original size
+        scores = to_numpy(output["scores"])  # N
         import numpy as np
 
         masks = np.asarray(masks)
