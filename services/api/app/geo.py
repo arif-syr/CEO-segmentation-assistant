@@ -160,3 +160,88 @@ def read_raster_transform(source_uri: str):
         if src.transform == Affine.identity():
             return None
         return src.transform
+
+
+# --- box prompts: look only inside the box, at full detail -----------------
+
+BOX_MARGIN = 0.25      # extra context around a box, as a share of its size
+BOX_MIN_MARGIN = 32    # pixels
+
+
+def crop_window(box: list[float], width: int, height: int) -> list[int]:
+    """[col_off, row_off, w, h]: the box plus a margin, inside the image.
+    The same box always gives the same window, so refinement clicks reuse it."""
+    import math
+
+    xmin, ymin, xmax, ymax = box
+    margin = max(BOX_MIN_MARGIN, BOX_MARGIN * max(xmax - xmin, ymax - ymin))
+    x0 = max(0, math.floor(xmin - margin))
+    y0 = max(0, math.floor(ymin - margin))
+    x1 = min(width, math.ceil(xmax + margin))
+    y1 = min(height, math.ceil(ymax + margin))
+    if x1 <= x0 or y1 <= y0:
+        raise ValueError("box is outside the image")
+    return [x0, y0, x1 - x0, y1 - y0]
+
+
+def write_crop(source_uri: str, kind: str, window: list[int], out_path) -> str:
+    """Cut `window` out of the image into its own file (cached by name).
+    GeoTIFF crops keep their georeferencing, so outlines traced from them are
+    already in the image's CRS."""
+    from pathlib import Path
+
+    out_path = Path(out_path)
+    if out_path.is_file():
+        return str(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    x0, y0, w, h = window
+    tmp = out_path.with_name(out_path.stem + ".tmp" + out_path.suffix)
+    if kind == "geotiff":
+        import rasterio
+        from rasterio.windows import Window
+
+        with rasterio.open(source_uri) as src:
+            win = Window(x0, y0, w, h)
+            profile = src.profile.copy()
+            profile.update(driver="GTiff", width=w, height=h,
+                           transform=src.window_transform(win))
+            profile.pop("blockxsize", None)
+            profile.pop("blockysize", None)
+            profile.pop("tiled", None)
+            with rasterio.open(tmp, "w", **profile) as dst:
+                dst.write(src.read(window=win))
+    else:
+        from PIL import Image
+
+        with Image.open(source_uri) as im:
+            im.crop((x0, y0, x0 + w, y0 + h)).save(tmp)
+    tmp.replace(out_path)
+    return str(out_path)
+
+
+def translate_geometry(geometry: dict[str, Any], dx: float, dy: float) -> dict[str, Any]:
+    from shapely.affinity import translate
+    from shapely.geometry import mapping, shape
+
+    return mapping(translate(shape(geometry), dx, dy))
+
+
+def clip_to_pixel_box(
+    geometry: dict[str, Any], box: list[float], source_uri: str, georeferenced: bool
+) -> dict[str, Any] | None:
+    """Keep only the part of `geometry` (image coordinates) inside the pixel
+    box. None if nothing is inside."""
+    from rasterio.transform import Affine
+    from shapely.geometry import MultiPolygon, Polygon, mapping, shape
+
+    xmin, ymin, xmax, ymax = box
+    corners = [(xmin, ymin), (xmax, ymin), (xmax, ymax), (xmin, ymax)]
+    if georeferenced:
+        transform = read_raster_transform(source_uri) or Affine.identity()
+        corners = [transform * c for c in corners]
+    clipped = shape(geometry).intersection(Polygon(corners))
+    polygons = [g for g in getattr(clipped, "geoms", [clipped]) if g.geom_type == "Polygon"
+                and not g.is_empty]
+    if not polygons:
+        return None
+    return mapping(MultiPolygon(polygons))

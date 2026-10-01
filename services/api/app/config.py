@@ -91,6 +91,10 @@ class Settings:
         default = Path(__file__).resolve().parents[2] / "storage" / "migrations"
         return Path(os.environ.get("MIGRATIONS_DIR", default))
 
+    def crops_dir(self) -> Path:
+        """Cut-outs around box prompts, so SAM sees the box at full detail."""
+        return self.data_dir / "crops"
+
     def display_dir(self) -> Path:
         """Browser-ready display copies of GeoTIFFs (app/display.py)."""
         return self.data_dir / "display"

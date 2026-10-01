@@ -59,14 +59,15 @@ def test_refinement_feeds_prior_logits_back_as_mask_input(client, backend, geoti
     assert call["multimask_output"] is False  # refinement is unambiguous
 
 
-def test_box_prompt(client, backend, geotiff_image):
+def test_box_prompt(client, backend, png_image):
+    # the 32x48 PNG is smaller than the box margin, so the cut-out is the whole image
     response = client.post(
         "/segment/interactive",
-        json={"image_id": geotiff_image["image_id"], "box": [10, 10, 120, 120]},
+        json={"image_id": png_image["image_id"], "box": [5, 5, 25, 25]},
     )
     assert response.status_code == 200
     call = backend.interactive_calls[0]
-    assert call["box"] == [10, 10, 120, 120]
+    assert call["box"] == [5, 5, 25, 25]
     assert call["points"] is None
 
 

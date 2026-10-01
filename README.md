@@ -76,6 +76,7 @@ data/                    runtime volume, mounted into api/ui/finetune at /data
   images/                source imagery — drop files here and they self-register
   logits/                saved low-res masks, for the click-refinement loop
   display/               browser-ready copies of GeoTIFFs (rebuilt if deleted)
+  crops/                 cut-outs around box prompts (rebuilt if deleted)
   outputs/               tiled job artifacts, one folder per job
 ```
 
@@ -136,6 +137,11 @@ annotation's id or a raw pixel box, positive or negative. Exemplar prompting
 goes through `Sam3Processor.add_geometric_prompt` in the vendored repo
 (samgeo's own wrapper is text-only). Requires the `meta` samgeo backend (the
 default).
+
+A `box` on `/segment/interactive` limits SAM to that rectangle: the API cuts
+out the box plus a margin at full resolution (cached in `data/crops/`), runs
+SAM on the cut-out instead of the shrunken whole image, and clips the outline
+to the box. Clicks sent with the same box refine within the same cut-out.
 
 Every outline from the model is cleaned before it is shown (`app/outline.py`):
 pixel stair-steps straightened, specks under 2% of the outline and pinholes

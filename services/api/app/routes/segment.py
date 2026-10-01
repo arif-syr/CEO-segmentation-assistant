@@ -22,11 +22,19 @@ moment it's produced — the annotations table is the future training set.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import uuid
 
 from fastapi import APIRouter, HTTPException, Request
 
-from ..geo import image_box_to_pixel, image_to_pixel
+from ..geo import (
+    clip_to_pixel_box,
+    crop_window,
+    image_box_to_pixel,
+    image_to_pixel,
+    translate_geometry,
+    write_crop,
+)
 from ..outline import clean_outline, cleanup_record, image_pixel_size
 from ..repository import AnnotationRecord, JobRecord, as_multipolygon
 from ..schemas import (
@@ -123,6 +131,28 @@ async def segment_interactive(
             )
         coord_space = "pixel"
 
+    # With a box, SAM looks only at a cut-out around it at full detail (not a
+    # shrunken whole image), and the outline is clipped to the box.
+    model_image, crop = image, None
+    model_points, model_box = points_xy, box
+    if box is not None:
+        try:
+            crop = crop_window(box, image.width, image.height)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+        x0, y0, w, h = crop
+        suffix = ".tif" if image.kind == "geotiff" else ".png"
+        crop_uri = await asyncio.to_thread(
+            write_crop, image.source_uri, image.kind, crop,
+            state.settings.crops_dir() / f"{image.image_id}_{x0}_{y0}_{w}_{h}{suffix}",
+        )
+        model_image = dataclasses.replace(image, source_uri=crop_uri, width=w, height=h)
+        model_points = [(x - x0, y - y0) for x, y in points_xy]
+        model_box = [box[0] - x0, box[1] - y0, box[2] - x0, box[3] - y0]
+    # a previous result can only guide the model if it was made on the same cut-out
+    if prior is not None and (prior.prompt or {}).get("crop") != crop:
+        mask_input = None
+
     settings = state.settings
     # Single ambiguous click benefits from multimask; refinements and
     # multi-prompt requests are unambiguous (per SAM's own guidance).
@@ -137,10 +167,10 @@ async def segment_interactive(
         try:
             result = await asyncio.to_thread(
                 state.backend.predict_interactive,
-                image,
-                points_xy or None,
+                model_image,
+                model_points or None,
                 [p.label for p in body.points] or None,
-                box,
+                model_box,
                 mask_input,
                 coord_space,
                 multimask,
@@ -158,6 +188,14 @@ async def segment_interactive(
         logits_uri = str(logits_path)
 
     raw = as_multipolygon(result.geometry)
+    if crop is not None:
+        if not image.crs:  # pixel-space outlines come back relative to the cut-out
+            raw = as_multipolygon(translate_geometry(raw, crop[0], crop[1]))
+        raw = await asyncio.to_thread(
+            clip_to_pixel_box, raw, box, image.source_uri, bool(image.crs)
+        )
+        if raw is None:
+            raise HTTPException(status_code=422, detail="nothing was found inside the box")
     pixel = await asyncio.to_thread(image_pixel_size, image)
     cleaned = await asyncio.to_thread(
         clean_outline, raw, pixel, body.cleanup.fill_holes, body.cleanup.smoothing
@@ -169,6 +207,7 @@ async def segment_interactive(
             {"x": x, "y": y, "label": p.label} for (x, y), p in zip(points_xy, body.points)
         ],
         "box": box,
+        "crop": crop,
         "coord_space": coord_space,
         "input_coord_space": body.coord_space,
         "prior_annotation_id": (

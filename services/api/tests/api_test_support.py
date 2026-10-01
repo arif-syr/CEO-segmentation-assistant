@@ -163,6 +163,7 @@ class MockBackend(Backend):
     def __init__(self, loaded: bool = True):
         self._loaded = loaded
         self.interactive_calls: list[dict[str, Any]] = []
+        self.interactive_geometry: dict[str, Any] | None = None  # override the canned square
         self.concept_calls: list[dict[str, Any]] = []
         self.tiled_calls: list[dict[str, Any]] = []
         self.concept_instance_count = 2
@@ -190,6 +191,8 @@ class MockBackend(Backend):
         self.interactive_calls.append(
             {
                 "image_id": image.image_id,
+                "source_uri": image.source_uri,
+                "size": (image.width, image.height),
                 "points": points,
                 "point_labels": point_labels,
                 "box": box,
@@ -200,7 +203,7 @@ class MockBackend(Backend):
         )
         refined = mask_input is not None
         return InstanceResult(
-            geometry=square_geometry(size=25 if refined else 20),
+            geometry=self.interactive_geometry or square_geometry(size=25 if refined else 20),
             score=0.97 if refined else 0.9,
             logits=np.full((1, 256, 256), 0.5 if refined else 0.25, dtype=np.float32),
         )
