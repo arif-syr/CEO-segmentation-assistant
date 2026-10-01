@@ -2,14 +2,19 @@ import asyncio
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
 from ..display import build_display_cog
 
-from ..imaging import inspect_image
+from ..imaging import infer_kind, inspect_image
 from ..repository import IMAGE_PROVENANCE_FIELDS
-from ..schemas import ImageRegisterRequest, ImageResponse, ImageUpdateRequest
+from ..schemas import (
+    ImageRegisterRequest,
+    ImageResponse,
+    ImageScanResponse,
+    ImageUpdateRequest,
+)
 
 router = APIRouter(prefix="/images", tags=["images"])
 
@@ -55,6 +60,75 @@ async def register_image(body: ImageRegisterRequest, request: Request) -> ImageR
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     await request.app.state.repo.add_image(record)
+    return _to_response(record)
+
+
+# Files in the images folder that are not images and not worth reporting:
+# provenance sidecars and GDAL's .aux.xml statistics files.
+_IGNORED_SUFFIXES = {".json", ".xml"}
+
+
+async def _register_path(request: Request, path: Path):
+    record = await asyncio.to_thread(inspect_image, str(path), None, None)
+    await request.app.state.repo.add_image(record)
+    return record
+
+
+@router.post("/scan", response_model=ImageScanResponse)
+async def scan_images(request: Request) -> ImageScanResponse:
+    """Register every GeoTIFF or PNG in the images folder that is not yet known.
+
+    Dropping files into data/images/ and scanning is the no-typing way to add
+    imagery; their `.meta.json` provenance is read too.
+    """
+    state = request.app.state
+    directory = state.settings.images_dir()
+    known = {img.source_uri for img in await state.repo.list_images()}
+    registered, skipped, failed = [], [], []
+    for path in sorted(directory.iterdir()) if directory.is_dir() else []:
+        if not path.is_file() or str(path) in known:
+            continue
+        if path.suffix.lower() in _IGNORED_SUFFIXES:
+            continue
+        try:
+            infer_kind(path)
+        except ValueError:
+            skipped.append(path.name)
+            continue
+        try:
+            registered.append(_to_response(await _register_path(request, path)))
+        except Exception as exc:  # one unreadable file must not stop the scan
+            failed.append(f"{path.name}: {exc}")
+    return ImageScanResponse(registered=registered, skipped=skipped, failed=failed)
+
+
+@router.post("/upload", response_model=ImageResponse, status_code=201)
+async def upload_image(request: Request, file: UploadFile = File(...)) -> ImageResponse:
+    """Save an uploaded GeoTIFF or PNG into the images folder and register it."""
+    name = Path(file.filename or "").name
+    try:
+        infer_kind(Path(name))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    directory = request.app.state.settings.images_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / name
+    stem, suffix, n = target.stem, target.suffix, 1
+    while target.exists():  # never overwrite an existing image
+        target = directory / f"{stem}-{n}{suffix}"
+        n += 1
+
+    def _save() -> None:
+        with open(target, "wb") as out:
+            while chunk := file.file.read(1 << 20):
+                out.write(chunk)
+
+    await asyncio.to_thread(_save)
+    try:
+        record = await _register_path(request, target)
+    except Exception as exc:
+        target.unlink(missing_ok=True)
+        raise HTTPException(status_code=422, detail=f"could not read {name}: {exc}")
     return _to_response(record)
 
 

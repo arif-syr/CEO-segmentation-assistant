@@ -75,3 +75,11 @@ ul.plain { list-style: none; margin: 0; padding: 0; }
 .between { justify-content: space-between; align-items: center; }
 .badge { font-size: 11px; border: 1px solid; border-radius: 10px; padding: 0 8px; }
 .note { color: #a12020; margin: 4px 0; }
+.table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.table th { text-align: left; color: var(--muted); font-weight: 500; border-bottom: 1px solid var(--line); padding: 4px; }
+.table td { padding: 3px 4px; border-bottom: 1px solid #f0f2f5; }
+.table tr { cursor: pointer; }
+.table tr:hover td { background: #f6f8fb; }
+.table tr.selected td { background: #e8f0ff; }
+.table select { font-size: 12px; padding: 1px 2px; }
+.small-button { padding: 0 6px; font-size: 12px; }

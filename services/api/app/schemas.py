@@ -27,6 +27,12 @@ class ImageRegisterRequest(BaseModel):
     source_ref: str | None = None
 
 
+class ImageScanResponse(BaseModel):
+    registered: list["ImageResponse"]
+    skipped: list[str] = Field(description="Files in the folder that are not GeoTIFF or PNG")
+    failed: list[str] = Field(description="Files that could not be read, with the reason")
+
+
 class ImageUpdateRequest(BaseModel):
     """Set or correct an image's provenance."""
 

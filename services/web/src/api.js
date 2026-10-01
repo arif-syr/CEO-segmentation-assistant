@@ -37,6 +37,13 @@ export const api = {
   health: () => request("/healthz"),
 
   listImages: () => request("/images"),
+  scanImages: () => request("/images/scan", { method: "POST" }),
+  uploadImage: (file) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request("/images/upload", { method: "POST", body: form });
+  },
+  updateImage: (id, fields) => request(`/images/${id}`, { method: "PUT", body: fields }),
   displayUrl: (imageId) => `${BASE}/images/${imageId}/display`,
 
   annotationsGeojson: (imageId) =>

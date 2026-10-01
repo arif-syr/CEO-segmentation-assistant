@@ -9,10 +9,13 @@ import MapView from "./components/MapView.jsx";
 import ReviewPanel from "./components/ReviewPanel.jsx";
 import SegmentPanel from "./components/SegmentPanel.jsx";
 import SweepPanel from "./components/SweepPanel.jsx";
+import TablePanel from "./components/TablePanel.jsx";
 import { nextId, reviewQueue, sweepsIn } from "./review.js";
 
 const MODE_KEYS = { 1: "select", 2: "click", 3: "draw", 4: "area" };
-const TABS = { outline: "Outline", review: "Review", sweep: "Sweep", areas: "Areas" };
+const TABS = {
+  outline: "Outline", review: "Review", sweep: "Sweep", areas: "Areas", table: "Table",
+};
 
 function basename(path) {
   return path.split("/").pop();
@@ -123,9 +126,37 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
+  // pick up anything dropped into data/images/ since the last visit
   useEffect(() => {
-    refreshImages();
+    api.scanImages().catch(() => {}).finally(refreshImages);
   }, [refreshImages]);
+
+  const scan = useCallback(async () => {
+    const result = await run("Scanning data/images/…", () => api.scanImages());
+    if (!result) return;
+    const notes = [`${result.registered.length} new image(s)`];
+    if (result.skipped.length) notes.push(`skipped (not GeoTIFF/PNG): ${result.skipped.join(", ")}`);
+    if (result.failed.length) notes.push(`failed: ${result.failed.join("; ")}`);
+    setMessage(notes.join(" · "));
+    await refreshImages();
+  }, [run, refreshImages]);
+
+  const upload = useCallback(async (file) => {
+    const created = await run(`Uploading ${file.name}…`, () => api.uploadImage(file));
+    await refreshImages();
+    if (created) setImageId(created.image_id);
+  }, [run, refreshImages]);
+
+  const saveProvenance = useCallback(async (id, fields) => {
+    const updated = await run("Saving…", () => api.updateImage(id, fields));
+    await refreshImages();
+    return Boolean(updated);
+  }, [run, refreshImages]);
+
+  const updateOutline = useCallback(async (id, fields) => {
+    await run("Saving…", () => api.updateAnnotation(id, fields));
+    await refreshAnnotations();
+  }, [run, refreshAnnotations]);
 
   useEffect(() => {
     setAnnotations(null);
@@ -376,7 +407,8 @@ export default function App() {
       </header>
       <aside className="left">
         <h2>Images</h2>
-        <ImageList images={images} selectedId={imageId} onSelect={setImageId} />
+        <ImageList images={images} selectedId={imageId} onSelect={setImageId}
+                   onUpload={upload} onScan={scan} onSaveProvenance={saveProvenance} />
       </aside>
       <main>
         {image ? (
@@ -434,6 +466,10 @@ export default function App() {
             onEdit={() => { setMode("select"); setTab("outline"); }}
             onAcceptAll={acceptAll}
           />
+        )}
+        {image && tab === "table" && (
+          <TablePanel annotations={annotations} selectedId={selectedId}
+                      onShow={show} onUpdate={updateOutline} />
         )}
         {image && tab === "areas" && (
           <AreasPanel
