@@ -48,6 +48,10 @@ class ImageResponse(BaseModel):
     acquired_at: date | None = None
     license: str | None = None
     source_ref: str | None = None
+    proj4: str | None = Field(
+        default=None,
+        description="The CRS as a proj4 string, so a web map can register it offline",
+    )
 
 
 # ---------------------------------------------------------------------------

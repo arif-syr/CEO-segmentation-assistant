@@ -68,6 +68,17 @@ services:
       storage:
         condition: service_healthy
 
+  # Map UI (React + OpenLayers) on http://localhost:8081. nginx serves the
+  # built app and forwards /api to the api service. It starts as soon as the
+  # api container is up; model actions wait for /healthz to report ready.
+  web:
+    build:
+      context: services/web
+    ports:
+      - "127.0.0.1:8081:80"
+    depends_on:
+      - api
+
   ui:
     build:
       context: .

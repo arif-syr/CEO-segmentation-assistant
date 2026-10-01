@@ -29,7 +29,8 @@ There are four runnable pieces plus two supporting folders:
 | Piece | Folder | What it is | When it runs |
 |---|---|---|---|
 | **API** | `services/api` | A web server (FastAPI). The brain. Loads SAM-3, answers segmentation requests, and is the only thing allowed to write to the database. | Always (docker compose) |
-| **UI** | `services/ui` | A web page (Gradio) where the human clicks on images and reviews results. It only talks to the API over HTTP — it has no direct access to the model or database. | Always (docker compose) |
+| **Map UI** | `services/web` | A web page (React + OpenLayers) showing the image on a zoomable map, with outlines on top. Talks to the API over HTTP only, through nginx at `/api`. | Always (docker compose) |
+| **UI (old)** | `services/ui` | A web page (Gradio) where the human clicks on images and reviews results. It only talks to the API over HTTP — it has no direct access to the model or database. | Always (docker compose) |
 | **Database** | `services/storage` | Postgres with the PostGIS extension (adds geometry types, so a polygon is a first-class database value). Holds all images metadata, annotations, jobs, and training-run records. | Always (docker compose) |
 | **Fine-tune CLI** | `services/finetune` | A command-line tool (`seg-finetune`) with one subcommand per training stage. Not a server — you run a command, it does one job, it exits. | Only when you run it |
 | **Vendored model code** | `vendor/sam3` | A pinned copy of Meta's official SAM-3 repository. We need its *training* code and config files, which are not included in the pip-installable package. We never edit it. | Imported by finetune |

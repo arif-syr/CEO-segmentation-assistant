@@ -1,0 +1,44 @@
+// Thin client for the segmentation API. Every call goes to /api/..., which
+// nginx (Docker) or the Vite dev server forwards to the api service.
+
+const BASE = "/api";
+
+export class ApiError extends Error {
+  constructor(status, detail) {
+    super(typeof detail === "string" ? detail : JSON.stringify(detail));
+    this.status = status;
+  }
+}
+
+async function request(path, { method = "GET", body, query } = {}) {
+  let url = `${BASE}${path}`;
+  if (query) {
+    const params = new URLSearchParams(
+      Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== "")
+    );
+    if ([...params].length) url += `?${params}`;
+  }
+  const options = { method, headers: {} };
+  if (body instanceof FormData) {
+    options.body = body;
+  } else if (body !== undefined) {
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch(url, options);
+  if (response.status === 204) return null;
+  const text = await response.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!response.ok) throw new ApiError(response.status, data?.detail ?? text);
+  return data;
+}
+
+export const api = {
+  health: () => request("/healthz"),
+
+  listImages: () => request("/images"),
+  displayUrl: (imageId) => `${BASE}/images/${imageId}/display`,
+
+  annotationsGeojson: (imageId) =>
+    request("/annotations/geojson", { query: { image_id: imageId, crs: "image" } }),
+};

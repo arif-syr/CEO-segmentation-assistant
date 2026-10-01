@@ -63,6 +63,8 @@ services/
                          /segment/jobs/{id}, /annotations, /annotations/geojson
                          (tests: services/api/tests)
   storage/init/          PostGIS schema (images, annotations, training_runs, jobs)
+  web/                   React + OpenLayers map UI on port 8081 (nginx; /api is
+                         forwarded to the api). Dev: npm run dev, tests: npm test
   ui/                    Gradio app on port 7860 — click/refine/accept/find-similar,
                          tiled jobs, annotation browser. HTTP-only client of the api.
   finetune/              seg-finetune CLI: export → train → status → extract →
@@ -106,7 +108,8 @@ uv pip install -e services/api -e services/finetune -e services/ui pytest httpx
 docker compose up -d storage        # schema auto-applies on first boot
 docker compose up -d api            # first start downloads gated weights; watch:
 curl localhost:8000/healthz         # {"status":"loading"} → {"status":"ready"}
-docker compose up -d ui             # then open http://localhost:7860
+docker compose up -d web            # map UI: http://localhost:8081
+docker compose up -d ui             # older Gradio UI: http://localhost:7860
 ```
 
 ### Upgrading an existing database

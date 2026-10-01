@@ -43,3 +43,8 @@ def test_update_provenance(client, png_image):
 
 def test_update_unknown_image_404(client, missing_uuid):
     assert client.put(f"/images/{missing_uuid}", json={"provider": "x"}).status_code == 404
+
+
+def test_response_carries_proj4_for_web_maps(client, geotiff_image, png_image):
+    assert "+proj=utm +zone=33" in geotiff_image["proj4"]
+    assert png_image["proj4"] is None

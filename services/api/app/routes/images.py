@@ -14,6 +14,17 @@ from ..schemas import ImageRegisterRequest, ImageResponse, ImageUpdateRequest
 router = APIRouter(prefix="/images", tags=["images"])
 
 
+def _proj4(crs: str | None) -> str | None:
+    if not crs:
+        return None
+    from rasterio.crs import CRS
+
+    try:
+        return CRS.from_string(crs).to_proj4()
+    except Exception:  # an unusual CRS must not break listing images
+        return None
+
+
 def _to_response(record) -> ImageResponse:
     return ImageResponse(
         image_id=record.image_id,
@@ -27,6 +38,7 @@ def _to_response(record) -> ImageResponse:
         acquired_at=record.acquired_at,
         license=record.license,
         source_ref=record.source_ref,
+        proj4=_proj4(record.crs),
     )
 
 
