@@ -18,6 +18,8 @@ RUN apt-get update \
 WORKDIR /srv
 
 COPY services/api/ ./api/
+COPY services/storage/migrations/ ./migrations/
+ENV MIGRATIONS_DIR=/srv/migrations
 COPY services/finetune/pyproject.toml ./finetune/pyproject.toml
 COPY services/finetune/finetune/ ./finetune/finetune/
 

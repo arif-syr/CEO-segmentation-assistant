@@ -19,6 +19,7 @@ import json
 import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 
@@ -144,14 +145,20 @@ class PostgresRepository(Repository):
     `docker compose up storage api`.
     """
 
-    def __init__(self, dsn: str):
+    def __init__(self, dsn: str, migrations_dir: Path | None = None):
         self._dsn = dsn
+        self._migrations_dir = migrations_dir
         self._pool = None
 
     async def connect(self) -> None:
         import asyncpg  # deferred so tests never need it wired up
 
+        from .migrations import apply_migrations
+
         self._pool = await asyncpg.create_pool(self._dsn)
+        if self._migrations_dir is not None:
+            async with self._pool.acquire() as conn:
+                await apply_migrations(conn, self._migrations_dir)
 
     async def close(self) -> None:
         if self._pool is not None:

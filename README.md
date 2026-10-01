@@ -105,6 +105,15 @@ curl localhost:8000/healthz         # {"status":"loading"} → {"status":"ready"
 docker compose up -d ui             # then open http://localhost:7860
 ```
 
+### Upgrading an existing database
+Schema changes are numbered files in `services/storage/migrations/`; the api
+applies any new ones when it starts. Back up first:
+```bash
+docker exec segmentation-service-storage-1 pg_dump -U segsvc segmentation \
+  > backups/segmentation-$(date +%Y%m%d-%H%M%S).sql
+docker compose up -d --build api
+```
+
 ### 2. Use the loop
 ```bash
 # register a GeoTIFF (path must be visible inside the api container, e.g. under ./data)

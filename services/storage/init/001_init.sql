@@ -1,6 +1,6 @@
--- Files in this directory run in filename order on the *first* boot of an
--- empty Postgres data dir. Later schema changes go in 002_*.sql etc. and must
--- also be applied manually (or via a migration tool) to existing databases.
+-- Runs once, on the *first* boot of an empty Postgres data dir. Later schema
+-- changes are numbered files in ../migrations/, applied by the API at startup
+-- (services/api/app/migrations.py) to new and existing databases alike.
 
 CREATE EXTENSION IF NOT EXISTS postgis;
 

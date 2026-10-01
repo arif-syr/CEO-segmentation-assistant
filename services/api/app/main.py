@@ -39,7 +39,9 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.settings = settings
-        app.state.repo = repo or PostgresRepository(settings.database_url)
+        app.state.repo = repo or PostgresRepository(
+            settings.database_url, settings.migrations_dir()
+        )
         if not injected_repo:
             await app.state.repo.connect()
         app.state.backend = backend or make_backend(settings)

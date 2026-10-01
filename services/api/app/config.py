@@ -85,5 +85,11 @@ class Settings:
     def logits_dir(self) -> Path:
         return self.data_dir / "logits"
 
+    def migrations_dir(self) -> Path:
+        """Numbered schema changes applied at startup (see app/migrations.py).
+        The Docker image sets MIGRATIONS_DIR; the default is the repo path."""
+        default = Path(__file__).resolve().parents[2] / "storage" / "migrations"
+        return Path(os.environ.get("MIGRATIONS_DIR", default))
+
     def outputs_dir(self) -> Path:
         return self.data_dir / "outputs"

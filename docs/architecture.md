@@ -109,7 +109,9 @@ through. Negative exemplars ("not things like this") are supported too.
 
 ## 4. The database, in plain words
 
-Schema file: `services/storage/init/001_init.sql`. Four tables:
+Schema file: `services/storage/init/001_init.sql` (first boot only); later
+changes are numbered files in `services/storage/migrations/`, applied by the
+API at startup (`services/api/app/migrations.py`). Four core tables:
 
 - **images** — one row per registered image file: where it lives
   (`source_uri`), whether it's a `geotiff` or `png`, its coordinate system
