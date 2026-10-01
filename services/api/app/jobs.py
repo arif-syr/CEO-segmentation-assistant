@@ -20,6 +20,7 @@ import logging
 import uuid
 
 from .backends.base import Backend
+from .outline import clean_outline, cleanup_record, image_pixel_size
 from .repository import AnnotationRecord, Repository, as_multipolygon
 
 logger = logging.getLogger(__name__)
@@ -119,7 +120,9 @@ class JobRunner:
             "overlap": params.get("overlap"),
             "backend": self._settings.model["backend"],
             "model": self._settings.model["model_id"],
+            "cleanup": cleanup_record(False, "off"),
         }
+        pixel = await asyncio.to_thread(image_pixel_size, image)
 
         stored = 0
         for feature in features:
@@ -130,11 +133,13 @@ class JobRunner:
                 multipolygon = as_multipolygon(geometry)
             except ValueError:
                 continue  # skip stray points/lines rather than failing the job
+            cleaned = clean_outline(multipolygon, pixel)
             await self._repo.add_annotation(
                 AnnotationRecord(
                     annotation_id=uuid.uuid4(),
                     image_id=image.image_id,
-                    geometry=multipolygon,
+                    geometry=cleaned or multipolygon,
+                    original_geometry=multipolygon,
                     label=label,
                     source="model",
                     prompt=prompt,

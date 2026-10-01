@@ -27,6 +27,7 @@ import uuid
 from fastapi import APIRouter, HTTPException, Request
 
 from ..geo import image_box_to_pixel, image_to_pixel
+from ..outline import clean_outline, cleanup_record, image_pixel_size
 from ..repository import AnnotationRecord, JobRecord, as_multipolygon
 from ..schemas import (
     ConceptInstance,
@@ -156,6 +157,12 @@ async def segment_interactive(
         await asyncio.to_thread(np.save, logits_path, result.logits)
         logits_uri = str(logits_path)
 
+    raw = as_multipolygon(result.geometry)
+    pixel = await asyncio.to_thread(image_pixel_size, image)
+    cleaned = await asyncio.to_thread(
+        clean_outline, raw, pixel, body.cleanup.fill_holes, body.cleanup.smoothing
+    )
+
     prompt = {
         "type": "point" if body.points else "box",
         "points": [
@@ -169,11 +176,13 @@ async def segment_interactive(
         ),
         "backend": settings.model["backend"],
         "model": settings.model["model_id"],
+        "cleanup": cleanup_record(body.cleanup.fill_holes, body.cleanup.smoothing),
     }
     record = AnnotationRecord(
         annotation_id=annotation_id,
         image_id=image.image_id,
-        geometry=as_multipolygon(result.geometry),
+        geometry=cleaned or raw,
+        original_geometry=raw,
         label=body.label,
         source="model",
         prompt=prompt,
@@ -277,12 +286,18 @@ async def segment_concept(
         "model": state.settings.model["model_id"],
     }
 
+    prompt["cleanup"] = cleanup_record(body.cleanup.fill_holes, body.cleanup.smoothing)
+    pixel = await asyncio.to_thread(image_pixel_size, image)
+
     instances: list[ConceptInstance] = []
     for result in results:
+        raw = as_multipolygon(result.geometry)
+        cleaned = clean_outline(raw, pixel, body.cleanup.fill_holes, body.cleanup.smoothing)
         record = AnnotationRecord(
             annotation_id=uuid.uuid4(),
             image_id=image.image_id,
-            geometry=as_multipolygon(result.geometry),
+            geometry=cleaned or raw,
+            original_geometry=raw,
             label=label,
             source="model",
             prompt=prompt,

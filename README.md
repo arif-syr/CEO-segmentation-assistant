@@ -137,6 +137,13 @@ goes through `Sam3Processor.add_geometric_prompt` in the vendored repo
 (samgeo's own wrapper is text-only). Requires the `meta` samgeo backend (the
 default).
 
+Every outline from the model is cleaned before it is shown (`app/outline.py`):
+pixel stair-steps straightened, specks under 2% of the outline and pinholes
+removed, holes kept unless `cleanup.fill_holes` is set, optional
+`cleanup.smoothing` (`light`, `strong`). The raw model outline is stored as
+`original_geometry`; `POST /annotations/{id}/clean` rebuilds the outline from
+it with new settings.
+
 `/segment/tiled` saves every polygon from a finished sweep as a `proposed`
 annotation tagged with the job id. `DELETE /segment/jobs/{id}/annotations`
 discards a sweep's unreviewed proposals.

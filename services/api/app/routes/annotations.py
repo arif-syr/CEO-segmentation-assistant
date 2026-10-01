@@ -17,8 +17,10 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from ..geo import WGS84, polygon_iou, reproject_geometry
 from ..repository import AnnotationRecord, as_multipolygon
+from ..outline import clean_outline, cleanup_record, image_pixel_size
 from ..schemas import (
     AnnotationCreateRequest,
+    CleanupOptions,
     AnnotationResponse,
     AnnotationUpdateRequest,
     FeatureCollectionResponse,
@@ -209,4 +211,40 @@ async def update_annotation(
         return _to_response(existing)
 
     updated = await repo.update_annotation(annotation_id, fields)
+    return _to_response(updated)
+
+
+@router.post("/{annotation_id}/clean", response_model=AnnotationResponse)
+async def reclean_annotation(
+    annotation_id: uuid.UUID, body: CleanupOptions, request: Request
+) -> AnnotationResponse:
+    """Rebuild the outline from the model's raw original with new cleaning
+    settings (fill holes, smoothing). Any hand edits are replaced: the result
+    is model output again, until the next edit."""
+    repo = request.app.state.repo
+    existing = await repo.get_annotation(annotation_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="annotation not found")
+    if existing.original_geometry is None:
+        raise HTTPException(
+            status_code=422, detail="this outline has no model original to clean from"
+        )
+    image = await repo.get_image(existing.image_id)
+    pixel = await asyncio.to_thread(image_pixel_size, image)
+    cleaned = await asyncio.to_thread(
+        clean_outline, existing.original_geometry, pixel, body.fill_holes, body.smoothing
+    )
+    prompt = {**(existing.prompt or {}),
+              "cleanup": cleanup_record(body.fill_holes, body.smoothing)}
+    refined = bool((existing.prompt or {}).get("prior_annotation_id"))
+    updated = await repo.update_annotation(
+        annotation_id,
+        {
+            "geometry": cleaned or existing.original_geometry,
+            "prompt": prompt,
+            "source": "model",
+            "edit_method": "refine_click" if refined else "model",
+            "edit_iou": None,
+        },
+    )
     return _to_response(updated)

@@ -64,6 +64,14 @@ class ImageResponse(BaseModel):
 # Segmentation
 # ---------------------------------------------------------------------------
 
+class CleanupOptions(BaseModel):
+    """How the model's raw outline is cleaned (see app/outline.py). The raw
+    outline is always kept, so these can be changed later."""
+
+    fill_holes: bool = False
+    smoothing: Literal["off", "light", "strong"] = "off"
+
+
 class PointPrompt(BaseModel):
     x: float
     y: float
@@ -86,6 +94,7 @@ class InteractiveSegmentRequest(BaseModel):
         "what a map showing the image uses; same as pixel for PNGs)",
     )
     label: str = Field(default="unlabeled", description="Class label to record on the annotation")
+    cleanup: CleanupOptions = Field(default_factory=CleanupOptions)
 
     @model_validator(mode="after")
     def _needs_a_prompt(self) -> "InteractiveSegmentRequest":
@@ -120,6 +129,7 @@ class ConceptSegmentRequest(BaseModel):
     coord_space: Literal["pixel", "image"] = Field(
         default="pixel", description="Coordinate space of raw exemplar boxes"
     )
+    cleanup: CleanupOptions = Field(default_factory=CleanupOptions)
 
     @model_validator(mode="after")
     def _needs_text_or_exemplars(self) -> "ConceptSegmentRequest":
