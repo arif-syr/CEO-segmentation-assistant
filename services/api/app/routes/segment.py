@@ -89,6 +89,7 @@ async def segment_interactive(
         )
 
     mask_input = None
+    prior = None
     if body.prior_annotation_id is not None:
         prior = await state.repo.get_annotation(body.prior_annotation_id)
         if prior is None:
@@ -181,6 +182,11 @@ async def segment_interactive(
         edit_method="refine_click" if body.prior_annotation_id else "model",
     )
     await state.repo.add_annotation(record)
+    # The refined outline replaces the attempt it was refined from. That
+    # attempt is kept (rows are never deleted) but marked rejected, so the
+    # review queue holds one proposal per object instead of every step.
+    if prior is not None and prior.status == "proposed":
+        await state.repo.update_annotation(prior.annotation_id, {"status": "rejected"})
 
     return InteractiveSegmentResponse(
         annotation_id=annotation_id,

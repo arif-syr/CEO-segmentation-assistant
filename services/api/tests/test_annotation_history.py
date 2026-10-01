@@ -97,3 +97,16 @@ def test_geojson_exposes_edit_fields(client, png_image):
     ).json()["features"]
     assert feature["properties"]["edit_method"] == "vertex_edit"
     assert 0 <= feature["properties"]["edit_iou"] <= 1
+
+
+def test_refinement_retires_the_attempt_it_replaces(client, png_image):
+    first = _click(client, png_image["image_id"])
+    _click(client, png_image["image_id"], prior_annotation_id=first["annotation_id"])
+    assert client.get(f"/annotations/{first['annotation_id']}").json()["status"] == "rejected"
+
+
+def test_refinement_leaves_a_reviewed_prior_alone(client, png_image):
+    first = _click(client, png_image["image_id"])
+    client.put(f"/annotations/{first['annotation_id']}", json={"status": "accepted"})
+    _click(client, png_image["image_id"], prior_annotation_id=first["annotation_id"])
+    assert client.get(f"/annotations/{first['annotation_id']}").json()["status"] == "accepted"

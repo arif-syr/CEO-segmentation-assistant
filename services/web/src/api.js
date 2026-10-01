@@ -41,4 +41,19 @@ export const api = {
 
   annotationsGeojson: (imageId) =>
     request("/annotations/geojson", { query: { image_id: imageId, crs: "image" } }),
+  updateAnnotation: (id, fields) => request(`/annotations/${id}`, { method: "PUT", body: fields }),
+  createAnnotation: (body) => request("/annotations", { method: "POST", body }),
+
+  // points: [{x, y, label}] in the image's own coordinates (label 1 = include)
+  segmentClick: ({ imageId, points, label, priorId }) =>
+    request("/segment/interactive", {
+      method: "POST",
+      body: {
+        image_id: imageId,
+        points,
+        label,
+        coord_space: "image",
+        prior_annotation_id: priorId ?? null,
+      },
+    }),
 };

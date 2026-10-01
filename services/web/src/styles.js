@@ -1,6 +1,6 @@
 // Map styles: one color per review status; the selected outline is drawn
 // thicker with its score.
-import { Fill, Stroke, Style, Text } from "ol/style.js";
+import { Circle, Fill, Stroke, Style, Text } from "ol/style.js";
 
 export const STATUS_COLORS = {
   proposed: "#f5b700",
@@ -41,4 +41,20 @@ export function annotationStyle(feature, selectedId) {
       }),
     }),
   ];
+}
+
+const POINT_STYLES = {
+  true: new Style({
+    image: new Circle({ radius: 6, fill: new Fill({ color: "#2bb24c" }),
+      stroke: new Stroke({ color: "#fff", width: 2 }) }),
+  }),
+  false: new Style({
+    image: new Circle({ radius: 6, fill: new Fill({ color: "#e5484d" }),
+      stroke: new Stroke({ color: "#fff", width: 2 }) }),
+  }),
+};
+
+// click points: green = include, red = exclude
+export function pointStyle(feature) {
+  return POINT_STYLES[Boolean(feature.get("include"))];
 }
