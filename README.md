@@ -160,6 +160,12 @@ request under `data/display/`), for PNGs the file itself. Map clients send
 clicks with `"coord_space": "image"` (the image's own CRS); the API converts
 them to pixels.
 
+`PUT /images/{id}/labels/{label}` marks an image complete for a label (every
+object of that label is outlined; refused while proposals of it remain).
+`GET /images/{id}/labels` lists labels on an image with counts and
+completeness, `GET /labels` lists every label, and `POST /labels/rename`
+renames or merges a label everywhere or on one image.
+
 `/areas` marks a region where every object of a label is outlined, then
 moves it through review (`submit`, `approve`, `return` with a note,
 `reopen`). Only approved areas are complete enough to train on.

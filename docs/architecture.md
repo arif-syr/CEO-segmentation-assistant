@@ -140,6 +140,10 @@ API at startup (`services/api/app/migrations.py`). Four core tables:
   `draft` to `submitted` (refused while unreviewed proposals of that label
   remain inside) to `approved` or `returned` with a reviewer's note. Only
   approved areas count as complete training data.
+- **image_labels** — which labels each image is complete for (`routes/labels.py`):
+  every object of that label in the image is outlined, so training can treat
+  the rest of the image as "not this label". Renaming a label onto another
+  merges them; the result is complete only if both were.
 - **jobs** — bookkeeping for long-running work (currently: full-scene tiled
   sweeps). A job row is created *before* work starts, so the "is it done
   yet?" URL keeps working even if the API restarts mid-job.

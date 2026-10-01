@@ -58,6 +58,9 @@ class ImageResponse(BaseModel):
         default=None,
         description="The CRS as a proj4 string, so a web map can register it offline",
     )
+    complete_labels: list[str] = Field(
+        default_factory=list, description="Labels this image is complete for"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -311,6 +314,48 @@ class AreaResponse(BaseModel):
     counts: AreaCounts = Field(
         description="Annotations of this label overlapping the area, by status"
     )
+
+
+# ---------------------------------------------------------------------------
+# Labels
+# ---------------------------------------------------------------------------
+
+class LabelCounts(BaseModel):
+    accepted: int = 0
+    proposed: int = 0
+    rejected: int = 0
+
+
+class ImageLabelStatus(LabelCounts):
+    """One label on one image: outline counts and whether it is complete."""
+
+    label: str
+    complete: bool = False
+    completed_at: datetime | None = None
+
+
+class ImageLabelUpdate(BaseModel):
+    complete: bool
+
+
+class LabelSummary(LabelCounts):
+    label: str
+    images: int = Field(description="Images with at least one outline of this label")
+
+
+class LabelRenameRequest(BaseModel):
+    """Rename a label everywhere (or on one image). Renaming onto an existing
+    label merges them."""
+
+    old: str = Field(min_length=1)
+    new: str = Field(min_length=1)
+    image_id: UUID | None = Field(default=None, description="Only this image")
+
+
+class LabelRenameResponse(BaseModel):
+    annotations: int
+    areas: int
+    images: int = Field(description="Images whose completeness was carried over")
 
 
 class DeletedResponse(BaseModel):

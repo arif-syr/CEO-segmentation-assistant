@@ -94,6 +94,16 @@ AREA_UPDATABLE = {"geometry", "label", "status", "note", "submitted_at", "review
 
 
 @dataclass
+class ImageLabelRecord:
+    """Whether every object of `label` in an image is outlined."""
+
+    image_id: uuid.UUID
+    label: str
+    complete: bool = False
+    completed_at: datetime | None = None
+
+
+@dataclass
 class JobRecord:
     job_id: uuid.UUID
     kind: str
@@ -175,6 +185,34 @@ class Repository(ABC):
     async def count_annotations_in_area(self, area: LabeledAreaRecord) -> dict[str, int]:
         """Annotations on the area's image with the area's label that overlap
         it, counted by status: {"proposed": n, "accepted": n, "rejected": n}."""
+
+    @abstractmethod
+    async def list_image_labels(self, image_id: uuid.UUID) -> list[ImageLabelRecord]: ...
+
+    @abstractmethod
+    async def set_image_label(
+        self, image_id: uuid.UUID, label: str, complete: bool
+    ) -> ImageLabelRecord: ...
+
+    @abstractmethod
+    async def delete_image_label(self, image_id: uuid.UUID, label: str) -> None: ...
+
+    @abstractmethod
+    async def complete_labels(self) -> dict[uuid.UUID, list[str]]:
+        """Image id -> labels it is complete for."""
+
+    @abstractmethod
+    async def label_counts(
+        self, image_id: uuid.UUID | None = None
+    ) -> list[tuple[uuid.UUID, str, str, int]]:
+        """(image_id, label, status, count) for annotations, optionally one image."""
+
+    @abstractmethod
+    async def rename_label(
+        self, old: str, new: str, image_id: uuid.UUID | None = None
+    ) -> dict[str, int]:
+        """Relabel annotations and labeled areas; returns counts changed.
+        Completeness rows are handled by the caller."""
 
     @abstractmethod
     async def create_job(self, record: JobRecord) -> JobRecord: ...
@@ -554,6 +592,73 @@ class PostgresRepository(Repository):
             submitted_at=row["submitted_at"],
             reviewed_at=row["reviewed_at"],
         )
+
+    # -- labels ------------------------------------------------------------
+
+    async def list_image_labels(self, image_id: uuid.UUID) -> list[ImageLabelRecord]:
+        pool = self._require_pool()
+        rows = await pool.fetch(
+            "SELECT * FROM image_labels WHERE image_id = $1 ORDER BY label", image_id
+        )
+        return [ImageLabelRecord(**dict(r)) for r in rows]
+
+    async def set_image_label(
+        self, image_id: uuid.UUID, label: str, complete: bool
+    ) -> ImageLabelRecord:
+        pool = self._require_pool()
+        row = await pool.fetchrow(
+            """
+            INSERT INTO image_labels (image_id, label, complete, completed_at)
+            VALUES ($1, $2, $3, CASE WHEN $3 THEN now() END)
+            ON CONFLICT (image_id, label) DO UPDATE
+                SET complete = EXCLUDED.complete,
+                    completed_at = CASE WHEN EXCLUDED.complete
+                                        THEN COALESCE(image_labels.completed_at, now()) END
+            RETURNING *
+            """,
+            image_id, label, complete,
+        )
+        return ImageLabelRecord(**dict(row))
+
+    async def delete_image_label(self, image_id: uuid.UUID, label: str) -> None:
+        pool = self._require_pool()
+        await pool.execute(
+            "DELETE FROM image_labels WHERE image_id = $1 AND label = $2", image_id, label
+        )
+
+    async def complete_labels(self) -> dict[uuid.UUID, list[str]]:
+        pool = self._require_pool()
+        rows = await pool.fetch(
+            "SELECT image_id, label FROM image_labels WHERE complete ORDER BY label"
+        )
+        out: dict[uuid.UUID, list[str]] = {}
+        for row in rows:
+            out.setdefault(row["image_id"], []).append(row["label"])
+        return out
+
+    async def label_counts(self, image_id: uuid.UUID | None = None):
+        pool = self._require_pool()
+        where, args = ("WHERE image_id = $1", [image_id]) if image_id else ("", [])
+        rows = await pool.fetch(
+            f"SELECT image_id, label, status, count(*) AS n FROM annotations {where} "
+            "GROUP BY 1, 2, 3",
+            *args,
+        )
+        return [(r["image_id"], r["label"], r["status"], r["n"]) for r in rows]
+
+    async def rename_label(self, old: str, new: str, image_id: uuid.UUID | None = None):
+        pool = self._require_pool()
+        scope, args = ("AND image_id = $3", [image_id]) if image_id else ("", [])
+        async with pool.acquire() as conn, conn.transaction():
+            annotations = await conn.execute(
+                f"UPDATE annotations SET label = $2, updated_at = now() "
+                f"WHERE label = $1 {scope}", old, new, *args,
+            )
+            areas = await conn.execute(
+                f"UPDATE labeled_areas SET label = $2 WHERE label = $1 {scope}",
+                old, new, *args,
+            )
+        return {"annotations": int(annotations.split()[-1]), "areas": int(areas.split()[-1])}
 
     # -- jobs --------------------------------------------------------------
 

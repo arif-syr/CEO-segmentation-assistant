@@ -23,7 +23,7 @@ from .backends.base import Backend
 from .config import Settings
 from .jobs import JobRunner
 from .repository import PostgresRepository, Repository
-from .routes import annotations, areas, health, images, segment
+from .routes import annotations, areas, health, images, labels, segment
 
 logger = logging.getLogger(__name__)
 
@@ -82,4 +82,5 @@ def create_app(
     app.include_router(segment.router)
     app.include_router(annotations.router)
     app.include_router(areas.router)
+    app.include_router(labels.router)
     return app

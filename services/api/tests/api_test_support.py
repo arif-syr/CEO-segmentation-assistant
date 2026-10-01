@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 
 from app.repository import (
     AnnotationRecord,
+    ImageLabelRecord,
     ImageRecord,
     JobRecord,
     LabeledAreaRecord,
@@ -44,6 +45,7 @@ class InMemoryRepository(Repository):
         self.annotations: dict[uuid.UUID, AnnotationRecord] = {}
         self.jobs: dict[uuid.UUID, JobRecord] = {}
         self.areas: dict[uuid.UUID, LabeledAreaRecord] = {}
+        self.image_labels: dict[tuple[uuid.UUID, str], ImageLabelRecord] = {}
 
     async def add_image(self, record: ImageRecord) -> ImageRecord:
         self.images[record.image_id] = copy.deepcopy(record)
@@ -143,6 +145,49 @@ class InMemoryRepository(Repository):
                     and a.geometry and shape(a.geometry).intersects(region)):
                 counts[a.status] += 1
         return counts
+
+    async def list_image_labels(self, image_id):
+        return sorted(
+            (copy.deepcopy(r) for (i, _), r in self.image_labels.items() if i == image_id),
+            key=lambda r: r.label,
+        )
+
+    async def set_image_label(self, image_id, label, complete):
+        existing = self.image_labels.get((image_id, label))
+        completed_at = None
+        if complete:
+            completed_at = (existing.completed_at if existing and existing.completed_at
+                            else datetime.now(timezone.utc))
+        record = ImageLabelRecord(image_id, label, complete, completed_at)
+        self.image_labels[(image_id, label)] = record
+        return copy.deepcopy(record)
+
+    async def delete_image_label(self, image_id, label):
+        self.image_labels.pop((image_id, label), None)
+
+    async def complete_labels(self):
+        out: dict = {}
+        for (image_id, label), r in sorted(self.image_labels.items(), key=lambda kv: kv[0][1]):
+            if r.complete:
+                out.setdefault(image_id, []).append(label)
+        return out
+
+    async def label_counts(self, image_id=None):
+        counts: dict = {}
+        for a in self.annotations.values():
+            if image_id is None or a.image_id == image_id:
+                key = (a.image_id, a.label, a.status)
+                counts[key] = counts.get(key, 0) + 1
+        return [(*k, n) for k, n in counts.items()]
+
+    async def rename_label(self, old, new, image_id=None):
+        changed = {"annotations": 0, "areas": 0}
+        for kind, rows in (("annotations", self.annotations), ("areas", self.areas)):
+            for r in rows.values():
+                if r.label == old and (image_id is None or r.image_id == image_id):
+                    r.label = new
+                    changed[kind] += 1
+        return changed
 
     async def create_job(self, record: JobRecord) -> JobRecord:
         self.jobs[record.job_id] = copy.deepcopy(record)

@@ -30,7 +30,7 @@ def _proj4(crs: str | None) -> str | None:
         return None
 
 
-def _to_response(record) -> ImageResponse:
+def _to_response(record, complete_labels: list[str] | None = None) -> ImageResponse:
     return ImageResponse(
         image_id=record.image_id,
         source_uri=record.source_uri,
@@ -44,6 +44,7 @@ def _to_response(record) -> ImageResponse:
         license=record.license,
         source_ref=record.source_ref,
         proj4=_proj4(record.crs),
+        complete_labels=complete_labels or [],
     )
 
 
@@ -134,15 +135,19 @@ async def upload_image(request: Request, file: UploadFile = File(...)) -> ImageR
 
 @router.get("", response_model=list[ImageResponse])
 async def list_images(request: Request) -> list[ImageResponse]:
-    return [_to_response(r) for r in await request.app.state.repo.list_images()]
+    repo = request.app.state.repo
+    complete = await repo.complete_labels()
+    return [_to_response(r, complete.get(r.image_id)) for r in await repo.list_images()]
 
 
 @router.get("/{image_id}", response_model=ImageResponse)
 async def get_image(image_id: uuid.UUID, request: Request) -> ImageResponse:
-    record = await request.app.state.repo.get_image(image_id)
+    repo = request.app.state.repo
+    record = await repo.get_image(image_id)
     if record is None:
         raise HTTPException(status_code=404, detail="image not found")
-    return _to_response(record)
+    complete = await repo.complete_labels()
+    return _to_response(record, complete.get(record.image_id))
 
 
 @router.put("/{image_id}", response_model=ImageResponse)
