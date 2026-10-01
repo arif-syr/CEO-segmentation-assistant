@@ -46,6 +46,14 @@ class InMemoryRepository(Repository):
     async def list_images(self) -> list[ImageRecord]:
         return [copy.deepcopy(r) for r in self.images.values()]
 
+    async def update_image(self, image_id: uuid.UUID, fields: dict[str, Any]):
+        record = self.images.get(image_id)
+        if record is None:
+            return None
+        for key, value in fields.items():
+            setattr(record, key, value)
+        return copy.deepcopy(record)
+
     async def add_annotation(self, record: AnnotationRecord) -> AnnotationRecord:
         self.annotations[record.annotation_id] = copy.deepcopy(record)
         return record

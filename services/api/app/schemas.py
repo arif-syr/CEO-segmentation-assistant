@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Literal
 from uuid import UUID
 
@@ -18,6 +19,21 @@ class ImageRegisterRequest(BaseModel):
         default=None,
         description="Optional; inferred from the file when omitted",
     )
+    # Provenance. Read from `<file>.meta.json` when present; values given
+    # here take precedence.
+    provider: str | None = None
+    acquired_at: date | None = None
+    license: str | None = None
+    source_ref: str | None = None
+
+
+class ImageUpdateRequest(BaseModel):
+    """Set or correct an image's provenance."""
+
+    provider: str | None = None
+    acquired_at: date | None = None
+    license: str | None = None
+    source_ref: str | None = None
 
 
 class ImageResponse(BaseModel):
@@ -28,6 +44,10 @@ class ImageResponse(BaseModel):
     width: int | None
     height: int | None
     checksum: str | None
+    provider: str | None = None
+    acquired_at: date | None = None
+    license: str | None = None
+    source_ref: str | None = None
 
 
 # ---------------------------------------------------------------------------

@@ -79,6 +79,9 @@ data/                    runtime volume, mounted into api/ui/finetune at /data
 
 Drop a GeoTIFF or PNG into `data/images/` and it appears in the UI on the next
 page load or "Rescan image folder" — no path typing, no manual registration.
+An optional `<file>.meta.json` next to it records provenance (`provider`,
+`acquired_at`, `license`, `source_ref`); `scripts/download_sentinel2.py`
+writes one for every image it downloads.
 
 ## Running the tests (no GPU, no network, no DB needed)
 

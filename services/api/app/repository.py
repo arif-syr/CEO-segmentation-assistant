@@ -19,6 +19,7 @@ import json
 import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,15 @@ class ImageRecord:
     width: int | None
     height: int | None
     checksum: str | None
+    # provenance (all optional): who supplied it, capture date, license, and
+    # the provider's id for it
+    provider: str | None = None
+    acquired_at: date | None = None
+    license: str | None = None
+    source_ref: str | None = None
+
+
+IMAGE_PROVENANCE_FIELDS = ("provider", "acquired_at", "license", "source_ref")
 
 
 @dataclass
@@ -94,6 +104,12 @@ class Repository(ABC):
 
     @abstractmethod
     async def list_images(self) -> list[ImageRecord]: ...
+
+    @abstractmethod
+    async def update_image(
+        self, image_id: uuid.UUID, fields: dict[str, Any]
+    ) -> ImageRecord | None:
+        """Update provenance fields only (IMAGE_PROVENANCE_FIELDS)."""
 
     @abstractmethod
     async def add_annotation(self, record: AnnotationRecord) -> AnnotationRecord: ...
@@ -204,8 +220,9 @@ class PostgresRepository(Repository):
         pool = self._require_pool()
         await pool.execute(
             """
-            INSERT INTO images (image_id, source_uri, kind, crs, width, height, checksum)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            INSERT INTO images (image_id, source_uri, kind, crs, width, height, checksum,
+                                provider, acquired_at, license, source_ref)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             """,
             record.image_id,
             record.source_uri,
@@ -214,6 +231,10 @@ class PostgresRepository(Repository):
             record.width,
             record.height,
             record.checksum,
+            record.provider,
+            record.acquired_at,
+            record.license,
+            record.source_ref,
         )
         return record
 
@@ -227,6 +248,23 @@ class PostgresRepository(Repository):
         rows = await pool.fetch("SELECT * FROM images ORDER BY created_at")
         return [self._image_from_row(r) for r in rows]
 
+    async def update_image(
+        self, image_id: uuid.UUID, fields: dict[str, Any]
+    ) -> ImageRecord | None:
+        pool = self._require_pool()
+        sets, args = [], []
+        for key, value in fields.items():
+            if key not in IMAGE_PROVENANCE_FIELDS:
+                raise ValueError(f"image field not updatable: {key}")
+            args.append(value)
+            sets.append(f"{key} = ${len(args)}")
+        if sets:
+            args.append(image_id)
+            await pool.execute(
+                f"UPDATE images SET {', '.join(sets)} WHERE image_id = ${len(args)}", *args
+            )
+        return await self.get_image(image_id)
+
     @staticmethod
     def _image_from_row(row) -> ImageRecord:
         return ImageRecord(
@@ -237,6 +275,10 @@ class PostgresRepository(Repository):
             width=row["width"],
             height=row["height"],
             checksum=row["checksum"],
+            provider=row["provider"],
+            acquired_at=row["acquired_at"],
+            license=row["license"],
+            source_ref=row["source_ref"],
         )
 
     # -- annotations -------------------------------------------------------

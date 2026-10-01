@@ -3,6 +3,8 @@
 Searches the free Earth Search catalog (Sentinel-2 Level-2A on AWS, no account
 needed), takes the least cloudy scene that fully covers the area, and saves
 just that area as an RGB GeoTIFF (10 m pixels, the scene's UTM projection).
+Each image gets a `<name>.meta.json` provenance file (provider, date,
+license, scene id) that the API reads when it registers the image.
 Files written to data/images/ show up in the app automatically.
 
 Usage:
@@ -83,6 +85,18 @@ def read_area(href, bbox):
     return data, profile
 
 
+def write_provenance(path, date, scene_id):
+    """Sidecar read by the API at registration (app/imaging.py)."""
+    meta = {
+        "provider": "Copernicus Sentinel-2 L2A (Earth Search, AWS)",
+        "acquired_at": date,
+        "license": "Copernicus Sentinel data, free and open (CC BY-SA 3.0 IGO)",
+        "source_ref": scene_id,
+    }
+    sidecar = path.with_name(path.name + ".meta.json")
+    sidecar.write_text(json.dumps(meta, indent=2) + "\n")
+
+
 def download(name, bbox, dates, out_dir, max_cloud):
     items = search(bbox, dates, max_cloud)
     if not items:
@@ -97,6 +111,7 @@ def download(name, bbox, dates, out_dir, max_cloud):
         out = out_dir / f"s2_{name}_{date}.tif"
         with rasterio.open(out, "w", **profile) as dst:
             dst.write(data)
+        write_provenance(out, date, item["id"])
         cloud = item["properties"]["eo:cloud_cover"]
         print(f"[{name}] {out} ({data.shape[2]}x{data.shape[1]} px, "
               f"scene cloud {cloud:.1f}%, {item['id']})")

@@ -117,7 +117,9 @@ API at startup (`services/api/app/migrations.py`). Four core tables:
   (`source_uri`), whether it's a `geotiff` or `png`, its coordinate system
   (`crs`, may be NULL — see §6), size, and a checksum. Registering an image
   (`POST /images`) just *reads* the file and records facts; pixels are never
-  stored in the database.
+  stored in the database. Provenance (`provider`, `acquired_at`, `license`,
+  `source_ref`) comes from an optional `<file>.meta.json` next to the image,
+  from the register request, or later from `PUT /images/{id}`.
 - **annotations** — the heart of the system. One row per outline: the
   polygon (`geom`, a real PostGIS geometry), a text `label`, where it came
   from (`source`: `model`, `human_correction`, or `human_new`), the exact

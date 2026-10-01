@@ -4,7 +4,8 @@ import uuid
 from fastapi import APIRouter, HTTPException, Request
 
 from ..imaging import inspect_image
-from ..schemas import ImageRegisterRequest, ImageResponse
+from ..repository import IMAGE_PROVENANCE_FIELDS
+from ..schemas import ImageRegisterRequest, ImageResponse, ImageUpdateRequest
 
 router = APIRouter(prefix="/images", tags=["images"])
 
@@ -18,6 +19,10 @@ def _to_response(record) -> ImageResponse:
         width=record.width,
         height=record.height,
         checksum=record.checksum,
+        provider=record.provider,
+        acquired_at=record.acquired_at,
+        license=record.license,
+        source_ref=record.source_ref,
     )
 
 
@@ -25,7 +30,10 @@ def _to_response(record) -> ImageResponse:
 async def register_image(body: ImageRegisterRequest, request: Request) -> ImageResponse:
     try:
         # file IO + checksum off the event loop
-        record = await asyncio.to_thread(inspect_image, body.source_uri, body.kind)
+        provenance = {k: getattr(body, k) for k in IMAGE_PROVENANCE_FIELDS}
+        record = await asyncio.to_thread(
+            inspect_image, body.source_uri, body.kind, provenance
+        )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except ValueError as exc:
@@ -44,4 +52,17 @@ async def get_image(image_id: uuid.UUID, request: Request) -> ImageResponse:
     record = await request.app.state.repo.get_image(image_id)
     if record is None:
         raise HTTPException(status_code=404, detail="image not found")
+    return _to_response(record)
+
+
+@router.put("/{image_id}", response_model=ImageResponse)
+async def update_image(
+    image_id: uuid.UUID, body: ImageUpdateRequest, request: Request
+) -> ImageResponse:
+    """Set or correct provenance; fields left out are unchanged."""
+    repo = request.app.state.repo
+    if await repo.get_image(image_id) is None:
+        raise HTTPException(status_code=404, detail="image not found")
+    fields = body.model_dump(exclude_unset=True)
+    record = await repo.update_image(image_id, fields)
     return _to_response(record)

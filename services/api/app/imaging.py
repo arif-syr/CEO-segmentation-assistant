@@ -9,10 +9,12 @@ a CRS they don't have.
 from __future__ import annotations
 
 import hashlib
+import json
 import uuid
+from datetime import date
 from pathlib import Path
 
-from .repository import ImageRecord
+from .repository import IMAGE_PROVENANCE_FIELDS, ImageRecord
 
 _GEOTIFF_EXTS = {".tif", ".tiff", ".gtiff"}
 _PNG_EXTS = {".png"}
@@ -38,7 +40,28 @@ def infer_kind(path: Path) -> str:
     )
 
 
-def inspect_image(source_uri: str, kind: str | None = None) -> ImageRecord:
+def sidecar_path(path: Path) -> Path:
+    """Optional provenance file next to an image: `<name>.meta.json`."""
+    return path.with_name(path.name + ".meta.json")
+
+
+def read_provenance(path: Path) -> dict:
+    """Provenance fields from the sidecar file, if there is one."""
+    sidecar = sidecar_path(path)
+    if not sidecar.is_file():
+        return {}
+    data = json.loads(sidecar.read_text())
+    out = {k: data.get(k) for k in IMAGE_PROVENANCE_FIELDS if data.get(k) is not None}
+    if isinstance(out.get("acquired_at"), str):
+        out["acquired_at"] = date.fromisoformat(out["acquired_at"])
+    return out
+
+
+def inspect_image(
+    source_uri: str, kind: str | None = None, provenance: dict | None = None
+) -> ImageRecord:
+    """Read an image's facts. Provenance comes from the `<name>.meta.json`
+    sidecar, overridden by any non-empty values in `provenance`."""
     path = Path(source_uri)
     if not path.is_file():
         raise FileNotFoundError(f"image not found: {source_uri}")
@@ -59,6 +82,8 @@ def inspect_image(source_uri: str, kind: str | None = None) -> ImageRecord:
     else:
         raise ValueError(f"unsupported kind: {kind!r}")
 
+    meta = read_provenance(path)
+    meta.update({k: v for k, v in (provenance or {}).items() if v is not None})
     return ImageRecord(
         image_id=uuid.uuid4(),
         source_uri=str(path),
@@ -67,4 +92,5 @@ def inspect_image(source_uri: str, kind: str | None = None) -> ImageRecord:
         width=width,
         height=height,
         checksum=_sha256(path),
+        **meta,
     )
