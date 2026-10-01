@@ -6,10 +6,11 @@
     extract   trainer checkpoint -> LoRA adapter folder              [GPU box]
     evaluate  REQUIRED held-out comparison: base vs adapter          [GPU]
     publish   push adapter to HF Hub, record ref in training_runs    [network]
+    slurm-check  verify the remote cluster setup (no submission)      [VPN]
 
-Only `export` and `status` run without the [train] extra + vendored sam3.
-See the top-level README for the exact run order and credentials each stage
-needs; none of the GPU/network stages were executed in the authoring session.
+Only `export`, `status` and `slurm-check` run without the [train] extra +
+vendored sam3. See the README for the run order and credentials each stage
+needs, and docs/finetune-slurm.md for the cluster.
 """
 
 from __future__ import annotations
@@ -83,10 +84,17 @@ def _add_publish(subparsers) -> None:
     p.add_argument("--dsn", default=None, help="optional: write hf_checkpoint_ref to training_runs")
 
 
+def _add_slurm_check(subparsers) -> None:
+    subparsers.add_parser(
+        "slurm-check", help="check ssh/VPN, remote env, SLURM tools and HF token"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="seg-finetune", description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
-    for register in (_add_export, _add_train, _add_status, _add_extract, _add_evaluate, _add_publish):
+    for register in (_add_export, _add_train, _add_status, _add_extract, _add_evaluate, _add_publish,
+                     _add_slurm_check):
         register(subparsers)
     args = parser.parse_args(argv)
     return _COMMANDS[args.command](args)
@@ -141,6 +149,7 @@ def cmd_train(args) -> int:
             vendor_sam3_dir=Path(args.vendor_sam3).resolve(),
             experiment_log_dir=experiment_log_dir,
             num_gpus=args.num_gpus,
+            dataset_dir=Path(args.dataset_dir).resolve(),
         )
     )
     if args.dsn:
@@ -149,6 +158,19 @@ def cmd_train(args) -> int:
     print(f"logs:    {Path(args.runs_dir) / run_id / 'train.log'}")
     print(f"poll:    seg-finetune status --runs-dir {args.runs_dir} --run-id {job_id}")
     return 0
+
+
+def cmd_slurm_check(args) -> int:
+    from .backends import make_training_backend
+
+    try:
+        backend = make_training_backend("slurm", runs_dir=".")
+    except ValueError as exc:
+        raise SystemExit(str(exc))
+    results = backend.preflight()
+    for name, ok, detail in results:
+        print(f"[{'ok' if ok else 'FAIL'}] {name}" + (f": {detail}" if detail and not ok else ""))
+    return 0 if all(ok for _, ok, _ in results) else 1
 
 
 def cmd_status(args) -> int:
@@ -249,6 +271,7 @@ _COMMANDS = {
     "extract": cmd_extract,
     "evaluate": cmd_evaluate,
     "publish": cmd_publish,
+    "slurm-check": cmd_slurm_check,
 }
 
 
