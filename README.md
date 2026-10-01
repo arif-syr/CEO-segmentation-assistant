@@ -107,7 +107,8 @@ cd services/web && npm ci && npm test   # map UI helpers
 ### 1. Storage + API + UI (GPU, HF_TOKEN)
 ```bash
 docker compose up -d storage        # schema auto-applies on first boot
-docker compose up -d api            # first start downloads gated weights; watch:
+docker compose up -d api            # first start downloads gated weights (kept in the
+                                    # hfcache volume afterwards); watch:
 curl localhost:8000/healthz         # {"status":"loading"} → {"status":"ready"}
 docker compose up -d web            # map UI: http://localhost:8081
 ```

@@ -32,6 +32,8 @@ services:
     volumes:
       - ./config:/config:ro
       - ${DATA_DIR:-./data}:/data
+      # downloaded model weights, kept across container rebuilds
+      - hfcache:/root/.cache/huggingface
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -103,6 +105,8 @@ services:
     volumes:
       - ./config:/config:ro
       - ${DATA_DIR:-./data}:/data
+      # downloaded model weights, kept across container rebuilds
+      - hfcache:/root/.cache/huggingface
     depends_on:
       storage:
         condition: service_healthy
@@ -116,3 +120,4 @@ services:
 
 volumes:
   pgdata:
+  hfcache:
