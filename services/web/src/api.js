@@ -55,6 +55,14 @@ export const api = {
       },
     }),
 
+  startSweep: ({ imageId, text, tileSize, overlap }) =>
+    request("/segment/tiled", {
+      method: "POST",
+      body: { image_id: imageId, text, tile_size: tileSize, overlap },
+    }),
+  getJob: (jobId) => request(`/segment/jobs/${jobId}`),
+  discardSweep: (jobId) => request(`/segment/jobs/${jobId}/annotations`, { method: "DELETE" }),
+
   // points: [{x, y, label}] in the image's own coordinates (label 1 = include)
   segmentClick: ({ imageId, points, label, priorId }) =>
     request("/segment/interactive", {

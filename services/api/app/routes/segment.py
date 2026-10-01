@@ -305,6 +305,12 @@ async def segment_tiled(body: TiledSegmentRequest, request: Request) -> JobCreat
     _require_loaded(request)
     state = request.app.state
     image = await _get_image_or_404(request, body.image_id)
+    if image.kind != "geotiff" or not image.crs:
+        raise HTTPException(
+            status_code=422,
+            detail="tiled sweeps need a georeferenced GeoTIFF; use clicks or find "
+            "similar on this image instead",
+        )
 
     tiling = state.settings.tiling
     job = JobRecord(

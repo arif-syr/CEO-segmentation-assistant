@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextId, origin, reviewQueue } from "./review.js";
+import { nextId, origin, reviewQueue, sweepsIn } from "./review.js";
 
 const feature = (id, props) => ({ id, properties: { status: "proposed", ...props } });
 const fc = {
@@ -44,5 +44,16 @@ describe("nextId", () => {
   it("starts at the top when the current item left the queue", () => {
     expect(nextId(q, "gone")).toBe("a");
     expect(nextId([], "a")).toBe(null);
+  });
+});
+
+describe("sweeps", () => {
+  it("filters the queue to one sweep", () => {
+    expect(reviewQueue(fc, { jobId: "j1" })).toEqual(["sweep"]);
+  });
+  it("lists sweeps with counts", () => {
+    expect(sweepsIn(fc)).toEqual([
+      { jobId: "j1", label: undefined, proposed: 1, accepted: 0, rejected: 0 },
+    ]);
   });
 });

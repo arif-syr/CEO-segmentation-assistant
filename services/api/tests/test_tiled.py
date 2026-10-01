@@ -169,3 +169,12 @@ def test_discard_removes_proposals_but_keeps_human_decisions(
 
 def test_discard_unknown_job_404(client, missing_uuid):
     assert client.delete(f"/segment/jobs/{missing_uuid}/annotations").status_code == 404
+
+
+def test_png_is_refused_before_a_job_is_created(client, repo, png_image):
+    response = client.post(
+        "/segment/tiled", json={"image_id": png_image["image_id"], "text": "field"}
+    )
+    assert response.status_code == 422
+    assert "GeoTIFF" in response.json()["detail"]
+    assert repo.jobs == {}

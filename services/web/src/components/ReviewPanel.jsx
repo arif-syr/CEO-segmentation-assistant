@@ -44,7 +44,7 @@ export default function ReviewPanel({
       <h2>Review queue</h2>
       <div className="row">
         <select value={filters.origin}
-                onChange={(e) => onFilters({ ...filters, origin: e.target.value })}>
+                onChange={(e) => onFilters({ ...filters, origin: e.target.value, jobId: null })}>
           {Object.entries(ORIGINS).map(([value, text]) => (
             <option key={value} value={value}>{text}</option>
           ))}
@@ -55,6 +55,12 @@ export default function ReviewPanel({
                  onChange={(e) => onFilters({ ...filters, minScore: Number(e.target.value) })} />
         </label>
       </div>
+      {filters.jobId && (
+        <p className="small">
+          Showing one sweep only.{" "}
+          <button onClick={() => onFilters({ ...filters, jobId: null })}>Show all</button>
+        </p>
+      )}
       {queue.length === 0 ? (
         <p className="muted small">Nothing to review with these filters.</p>
       ) : (

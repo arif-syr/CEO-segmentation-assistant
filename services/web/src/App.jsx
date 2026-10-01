@@ -7,10 +7,27 @@ import ImageList from "./components/ImageList.jsx";
 import MapView from "./components/MapView.jsx";
 import ReviewPanel from "./components/ReviewPanel.jsx";
 import SegmentPanel from "./components/SegmentPanel.jsx";
-import { nextId, reviewQueue } from "./review.js";
+import SweepPanel from "./components/SweepPanel.jsx";
+import { nextId, reviewQueue, sweepsIn } from "./review.js";
 
 const MODE_KEYS = { 1: "select", 2: "click", 3: "draw" };
-const TABS = { outline: "Outline", review: "Review" };
+const TABS = { outline: "Outline", review: "Review", sweep: "Sweep" };
+
+// the last sweep started on each image survives a page reload
+function rememberedSweep(imageId) {
+  try {
+    return localStorage.getItem(`sweep:${imageId}`);
+  } catch {
+    return null;
+  }
+}
+function rememberSweep(imageId, jobId) {
+  try {
+    localStorage.setItem(`sweep:${imageId}`, jobId);
+  } catch {
+    /* storage unavailable: the sweep still runs, it is just not remembered */
+  }
+}
 
 export default function App() {
   const [health, setHealth] = useState(null);
@@ -30,6 +47,7 @@ export default function App() {
   const [filters, setFilters] = useState({ origin: "all", minScore: 0 });
   const [useExample, setUseExample] = useState(true);
   const [focus, setFocus] = useState(null);
+  const [job, setJob] = useState(null);
 
   const image = images.find((i) => i.image_id === imageId) ?? null;
   const frame = useMemo(() => {
@@ -47,6 +65,7 @@ export default function App() {
   );
   const modelReady = health?.status === "ready";
   const queue = useMemo(() => reviewQueue(annotations, filters), [annotations, filters]);
+  const sweeps = useMemo(() => sweepsIn(annotations), [annotations]);
   const currentIndex = queue.indexOf(selectedId);
 
   const show = useCallback((id) => {
@@ -213,6 +232,65 @@ export default function App() {
     show(best?.annotation_id ?? null);
   }, [useExample, selected, selectedId, run, imageId, label, refreshAnnotations, show]);
 
+  // --- sweeps --------------------------------------------------------------
+
+  useEffect(() => {
+    setJob(null);
+    const jobId = imageId && rememberedSweep(imageId);
+    if (jobId) api.getJob(jobId).then(setJob).catch(() => setJob(null));
+  }, [imageId]);
+
+  // poll a running sweep; reload outlines when it finishes
+  useEffect(() => {
+    if (!job || !["queued", "running"].includes(job.status)) return;
+    const timer = setTimeout(async () => {
+      try {
+        const latest = await api.getJob(job.job_id);
+        setJob(latest);
+        if (latest.status === "succeeded") {
+          await refreshAnnotations();
+          setMessage(`Sweep finished: ${latest.result?.annotation_count ?? 0} outlines to review.`);
+        }
+      } catch (error) {
+        report(error);
+      }
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [job, refreshAnnotations, report]);
+
+  const startSweep = useCallback(
+    async ({ tileSize, overlap }) => {
+      const created = await run("Starting sweep…", () =>
+        api.startSweep({ imageId, text: label, tileSize, overlap })
+      );
+      if (!created) return;
+      rememberSweep(imageId, created.job_id);
+      setJob({ job_id: created.job_id, status: created.status });
+    },
+    [run, imageId, label]
+  );
+
+  const reviewSweep = useCallback(
+    (jobId) => {
+      const nextFilters = { origin: "sweep", minScore: 0, jobId };
+      setFilters(nextFilters);
+      setTab("review");
+      show(reviewQueue(annotations, nextFilters)[0] ?? null);
+    },
+    [annotations, show]
+  );
+
+  const discardSweep = useCallback(
+    async (sweep) => {
+      if (!window.confirm(`Discard ${sweep.proposed} unreviewed outlines from this sweep? ` +
+                          "Accepted and rejected ones are kept.")) return;
+      const result = await run("Discarding…", () => api.discardSweep(sweep.jobId));
+      if (result) setMessage(`Discarded ${result.deleted} outlines.`);
+      await refreshAnnotations();
+    },
+    [run, refreshAnnotations]
+  );
+
   // keyboard shortcuts (ignored while typing in a field)
   useEffect(() => {
     const onKey = (event) => {
@@ -265,6 +343,12 @@ export default function App() {
       </main>
       <aside className="right">
         {image && (
+          <label className="field label-field">
+            Label for new and accepted outlines
+            <input value={label} onChange={(e) => setLabel(e.target.value)} />
+          </label>
+        )}
+        {image && (
           <nav className="tabs">
             {Object.entries(TABS).map(([value, text]) => (
               <button key={value} className={tab === value ? "active" : ""}
@@ -293,12 +377,23 @@ export default function App() {
             onAcceptAll={acceptAll}
           />
         )}
+        {image && tab === "sweep" && (
+          <SweepPanel
+            image={image}
+            label={label}
+            modelReady={modelReady}
+            job={job}
+            onStart={startSweep}
+            sweeps={sweeps}
+            onReview={reviewSweep}
+            onDiscard={discardSweep}
+          />
+        )}
         {image && tab === "outline" && (
           <SegmentPanel
             mode={mode}
             onMode={setMode}
             label={label}
-            onLabel={setLabel}
             pointMode={pointMode}
             onPointMode={setPointMode}
             session={session}

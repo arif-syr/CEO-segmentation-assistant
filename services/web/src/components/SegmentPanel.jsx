@@ -13,7 +13,6 @@ export default function SegmentPanel({
   mode,
   onMode,
   label,
-  onLabel,
   pointMode,
   onPointMode,
   session,
@@ -35,11 +34,6 @@ export default function SegmentPanel({
           </button>
         ))}
       </div>
-
-      <label className="field">
-        Label
-        <input value={label} onChange={(e) => onLabel(e.target.value)} />
-      </label>
 
       {mode === "click" && (
         <div className="box">
