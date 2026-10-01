@@ -30,6 +30,15 @@ def _proj4(crs: str | None) -> str | None:
         return None
 
 
+def _pixel_size(record) -> float | None:
+    from ..outline import image_pixel_size
+
+    try:
+        return image_pixel_size(record)
+    except Exception:  # a missing file must not break listing images
+        return None
+
+
 def _to_response(record, complete_labels: list[str] | None = None) -> ImageResponse:
     return ImageResponse(
         image_id=record.image_id,
@@ -45,6 +54,7 @@ def _to_response(record, complete_labels: list[str] | None = None) -> ImageRespo
         source_ref=record.source_ref,
         proj4=_proj4(record.crs),
         complete_labels=complete_labels or [],
+        pixel_size=_pixel_size(record),
     )
 
 

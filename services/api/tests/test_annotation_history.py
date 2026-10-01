@@ -110,3 +110,23 @@ def test_refinement_leaves_a_reviewed_prior_alone(client, png_image):
     client.put(f"/annotations/{first['annotation_id']}", json={"status": "accepted"})
     _click(client, png_image["image_id"], prior_annotation_id=first["annotation_id"])
     assert client.get(f"/annotations/{first['annotation_id']}").json()["status"] == "accepted"
+
+
+def test_delete_for_good_removes_row_and_mask_file(client, png_image):
+    from pathlib import Path
+
+    created = _click(client, png_image["image_id"])
+    url = f"/annotations/{created['annotation_id']}"
+    logits = client.app.state.repo.annotations
+    record = next(iter(logits.values()))
+    assert Path(record.logits_uri).is_file()
+
+    assert client.delete(url).status_code == 204
+    assert client.get(url).status_code == 404
+    assert not Path(record.logits_uri).exists()
+    assert client.delete(url).status_code == 404
+
+
+def test_images_report_pixel_size(geotiff_image, png_image):
+    assert geotiff_image["pixel_size"] == 10
+    assert png_image["pixel_size"] == 1

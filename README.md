@@ -158,6 +158,9 @@ removed, holes kept unless `cleanup.fill_holes` is set, optional
 `original_geometry`; `POST /annotations/{id}/clean` rebuilds the outline from
 it with new settings.
 
+`DELETE /annotations/{id}` removes an outline for good (with its saved mask
+file); setting `status: rejected` instead keeps it as a negative example.
+
 `/segment/tiled` saves every polygon from a finished sweep as a `proposed`
 annotation tagged with the job id. `DELETE /segment/jobs/{id}/annotations`
 discards a sweep's unreviewed proposals.

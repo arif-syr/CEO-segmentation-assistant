@@ -99,6 +99,9 @@ class InMemoryRepository(Repository):
                 setattr(record, key, value)
         return copy.deepcopy(record)
 
+    async def delete_annotation(self, annotation_id: uuid.UUID) -> bool:
+        return self.annotations.pop(annotation_id, None) is not None
+
     async def delete_proposals_by_job(self, job_id: uuid.UUID) -> int:
         doomed = [
             a for a in self.annotations.values()

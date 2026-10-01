@@ -61,6 +61,10 @@ class ImageResponse(BaseModel):
     complete_labels: list[str] = Field(
         default_factory=list, description="Labels this image is complete for"
     )
+    pixel_size: float | None = Field(
+        default=None,
+        description="Width of one pixel in the image's coordinate units (1 for PNGs)",
+    )
 
 
 # ---------------------------------------------------------------------------

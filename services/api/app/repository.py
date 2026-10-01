@@ -158,6 +158,10 @@ class Repository(ABC):
     ) -> AnnotationRecord | None: ...
 
     @abstractmethod
+    async def delete_annotation(self, annotation_id: uuid.UUID) -> bool:
+        """Remove one annotation for good (not kept as a rejected example)."""
+
+    @abstractmethod
     async def delete_proposals_by_job(self, job_id: uuid.UUID) -> int:
         """Discard a tiled sweep's unreviewed proposals. Never removes
         annotations a human accepted or rejected — those are decisions."""
@@ -470,6 +474,13 @@ class PostgresRepository(Repository):
             edit_method=row["edit_method"],
             edit_iou=row["edit_iou"],
         )
+
+    async def delete_annotation(self, annotation_id: uuid.UUID) -> bool:
+        pool = self._require_pool()
+        result = await pool.execute(
+            "DELETE FROM annotations WHERE annotation_id = $1", annotation_id
+        )
+        return result.endswith(" 1")
 
     async def delete_proposals_by_job(self, job_id: uuid.UUID) -> int:
         pool = self._require_pool()

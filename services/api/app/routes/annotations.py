@@ -13,7 +13,9 @@ import asyncio
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from ..geo import WGS84, polygon_iou, reproject_geometry
 from ..repository import AnnotationRecord, as_multipolygon
@@ -248,3 +250,20 @@ async def reclean_annotation(
         },
     )
     return _to_response(updated)
+
+
+@router.delete("/{annotation_id}", status_code=204)
+async def delete_annotation(annotation_id: uuid.UUID, request: Request) -> Response:
+    """Delete an outline for good, with its saved mask file.
+
+    Use this for mistakes. To keep a wrong model outline as a negative example
+    for training, set its status to rejected instead.
+    """
+    repo = request.app.state.repo
+    existing = await repo.get_annotation(annotation_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="annotation not found")
+    await repo.delete_annotation(annotation_id)
+    if existing.logits_uri:
+        await asyncio.to_thread(Path(existing.logits_uri).unlink, True)
+    return Response(status_code=204)
