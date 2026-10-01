@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { api } from "./api.js";
-import { boxToApi, deleteVertex, edit, extentOf, newDraft, undo } from "./draft.js";
+import {
+  NO_SELECTION, boxToApi, cornerCount, cornersBetween, deleteVertex, edit, extentOf, newDraft,
+  removeHole, ringAt, simplify, straighten, undo, vertexAt,
+} from "./draft.js";
+import { combine } from "./shapes.js";
 import { imageFrame } from "./frame.js";
 import { defaultVisibility, toggleLabel, visibleFeatures } from "./layers.js";
 import { nextId, reviewQueue, sweepsIn } from "./review.js";
@@ -250,19 +254,85 @@ export default function App() {
   }, [run, imageId, label, openFromRecord, refresh]);
 
   const onDraftChange = useCallback((geometry) => setDraft((d) => d && edit(d, geometry)), []);
-  const onVertexSelect = useCallback(
-    (ref) => setDraft((d) => d && { ...d, selectedVertex: ref }), []
+
+  // click a corner to select it; Shift+click a second corner to select the
+  // stretch between them (for Straighten)
+  const onVertexSelect = useCallback((ref, { extend } = {}) => setDraft((d) => {
+    if (!d) return d;
+    if (extend && d.selectedVertex) return { ...d, rangeEnd: ref, flipSide: false, selectedHole: null };
+    return { ...d, ...NO_SELECTION, selectedVertex: ref };
+  }), []);
+  const onHoleSelect = useCallback(
+    (ref) => setDraft((d) => d && { ...d, ...NO_SELECTION, selectedHole: ref }), []
   );
 
+  const removing = useMemo(() => {
+    if (!draft?.selectedVertex || !draft.rangeEnd) return [];
+    const ring = ringAt(draft.geometry, draft.selectedVertex.slice(0, 2));
+    const indexes = cornersBetween(draft.geometry, draft.selectedVertex, draft.rangeEnd,
+                                   draft.flipSide);
+    return indexes ? indexes.map((k) => ring[k]) : [];
+  }, [draft]);
+  const highlight = useMemo(() => draft ? {
+    selected: draft.selectedVertex && vertexAt(draft.geometry, draft.selectedVertex),
+    rangeEnd: draft.rangeEnd && vertexAt(draft.geometry, draft.rangeEnd),
+    removing,
+    hole: draft.selectedHole && ringAt(draft.geometry, draft.selectedHole),
+  } : {}, [draft, removing]);
+
+  const straightenSelection = useCallback(() => {
+    if (!draft?.rangeEnd) return;
+    const geometry = straighten(draft.geometry, draft.selectedVertex, draft.rangeEnd,
+                                draft.flipSide);
+    if (!geometry) {
+      setMessage("Select two corners on the same edge: click one, then Shift+click another.");
+      return;
+    }
+    setDraft(edit(draft, geometry));
+  }, [draft]);
+
+  const simplifyDraft = useCallback((pixels) => {
+    if (!draft) return;
+    const pixel = frame.georeferenced ? (image?.pixel_size ?? 1) : 1;
+    const geometry = simplify(draft.geometry, pixels * pixel);
+    const removed = cornerCount(draft.geometry) - cornerCount(geometry);
+    if (!removed) {
+      setMessage(`No corners within ${pixels} px of a straight line.`);
+      return;
+    }
+    setDraft(edit(draft, geometry));
+    setMessage(`Removed ${removed} corner(s).`);
+  }, [draft, frame, image]);
+
+  const removeSelectedHole = useCallback(() => {
+    if (draft?.selectedHole) setDraft(edit(draft, removeHole(draft.geometry, draft.selectedHole)));
+  }, [draft]);
+
+  const onDraftShape = useCallback((shape, operation) => {
+    setDraft((d) => {
+      if (!d) return d;
+      const geometry = combine(d.geometry, shape, operation);
+      if (!geometry) {
+        setMessage("That would erase the whole outline; use Cancel or Delete instead.");
+        return d;
+      }
+      return edit(d, geometry);
+    });
+  }, []);
+
+  // Delete key: the selected hole, the selected stretch, or the selected corner
   const deleteCorner = useCallback(() => {
-    if (!draft?.selectedVertex) return;
+    if (!draft) return;
+    if (draft.selectedHole) return removeSelectedHole();
+    if (draft.rangeEnd) return straightenSelection();
+    if (!draft.selectedVertex) return;
     const geometry = deleteVertex(draft.geometry, draft.selectedVertex);
     if (!geometry) {
       setMessage("A shape needs at least three corners.");
       return;
     }
     setDraft(edit(draft, geometry));
-  }, [draft]);
+  }, [draft, removeSelectedHole, straightenSelection]);
 
   const reclean = useCallback(async (cleanup) => {
     if (!draft) return;
@@ -521,6 +591,9 @@ export default function App() {
         if ((event.ctrlKey || event.metaKey) && key === "z") { event.preventDefault(); setDraft(undo(draft)); }
         else if (event.key === "Delete" || event.key === "Backspace") deleteCorner();
         else if (key === "e") setDraftTool("corners");
+        else if (key === "x") setDraftTool("erase");
+        else if (key === "a") setDraftTool("add");
+        else if (key === "s") straightenSelection();
         else if (key === "f" && draftInfo?.hasOriginal && draft.kind !== "saved") setDraftTool("refine");
         else if (key === "h" && draftInfo?.hasOriginal) reclean({ ...draft.cleanup, fill_holes: !draft.cleanup.fill_holes });
       } else if (MODE_KEYS[event.key]) chooseMode(MODE_KEYS[event.key]);
@@ -534,7 +607,7 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [help, draft, draftInfo, tab, label, save, cancel, deleteCorner, reclean, chooseMode,
-      step, reviewSuggestion]);
+      step, reviewSuggestion, straightenSelection]);
 
   // --- layout ----------------------------------------------------------------
 
@@ -595,6 +668,9 @@ export default function App() {
             onDrawArea={drawArea}
             onDraftChange={onDraftChange}
             onVertexSelect={onVertexSelect}
+            onHoleSelect={onHoleSelect}
+            onDraftShape={onDraftShape}
+            highlight={highlight}
           />
         ) : (
           <p className="muted center">Pick an image on the left, or press ? for help.</p>
@@ -631,6 +707,9 @@ export default function App() {
                 onSmoothing={(smoothing) => reclean({ ...draft.cleanup, smoothing })}
                 onUndo={() => setDraft(undo(draft))} onDeleteCorner={deleteCorner}
                 onSave={save} onCancel={cancel} onRemove={removeOutline}
+                removingCount={removing.length} onStraighten={straightenSelection}
+                onFlip={() => setDraft((d) => d && { ...d, flipSide: !d.flipSide })}
+                onSimplify={simplifyDraft} onRemoveHole={removeSelectedHole}
               />
             )}
             {tab === "suggestions" && (

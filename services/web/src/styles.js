@@ -5,10 +5,11 @@
 //   areas            dashed rectangles colored by review status
 import MultiPoint from "ol/geom/MultiPoint.js";
 import Point from "ol/geom/Point.js";
+import Polygon from "ol/geom/Polygon.js";
 import { Circle, Fill, Stroke, Style, Text } from "ol/style.js";
 
 import { labelColor } from "./layers.js";
-import { vertexAt, vertices } from "./draft.js";
+import { vertices } from "./draft.js";
 
 const cache = new Map();
 
@@ -68,8 +69,18 @@ const SELECTED_CORNER = new Circle({
   stroke: new Stroke({ color: "#fff", width: 2 }),
 });
 
+const REMOVING_CORNER = new Circle({
+  radius: 5,
+  fill: new Fill({ color: "#f08c00" }),
+  stroke: new Stroke({ color: "#fff", width: 1.5 }),
+});
+const HOLE_STROKE = new Stroke({ color: "#e5484d", width: 3 });
+const HOLE_FILL = new Fill({ color: "#e5484d40" });
+
 // Edges and corners are drawn separately so corners read as handles.
-export function draftStyles(selectedVertex) {
+// highlight: {selected, rangeEnd} corner coordinates, `removing` = corners
+// Straighten would remove (orange), `hole` = ring of a selected hole.
+export function draftStyles(highlight = {}) {
   return (feature) => {
     const geometry = feature.get("json");
     const styles = [
@@ -79,9 +90,15 @@ export function draftStyles(selectedVertex) {
         geometry: () => new MultiPoint(vertices(geometry).map((v) => v.coordinate)),
       }),
     ];
-    const selected = selectedVertex && vertexAt(geometry, selectedVertex);
-    if (selected) {
-      styles.push(new Style({ image: SELECTED_CORNER, geometry: new Point(selected) }));
+    if (highlight.removing?.length) {
+      styles.push(new Style({ image: REMOVING_CORNER, geometry: new MultiPoint(highlight.removing) }));
+    }
+    for (const corner of [highlight.selected, highlight.rangeEnd]) {
+      if (corner) styles.push(new Style({ image: SELECTED_CORNER, geometry: new Point(corner) }));
+    }
+    if (highlight.hole) {
+      styles.push(new Style({ stroke: HOLE_STROKE, fill: HOLE_FILL,
+                              geometry: new Polygon([highlight.hole]) }));
     }
     return styles;
   };

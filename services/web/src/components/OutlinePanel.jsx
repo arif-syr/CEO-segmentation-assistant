@@ -18,6 +18,7 @@ export default function OutlinePanel({
   draft, draftInfo, draftTool, onDraftTool,
   label, onLabel, labels,
   onFillHoles, onSmoothing, onUndo, onDeleteCorner, onSave, onCancel, onRemove,
+  removingCount, onStraighten, onFlip, onSimplify, onRemoveHole,
 }) {
   if (!draft) {
     return (
@@ -52,7 +53,8 @@ export default function OutlinePanel({
       <p className="explain">
         {draft.kind === "saved" ? "Editing a saved outline." : "Adjust the outline, then save it."}
         {" "}Drag a white corner to move it, click an edge to add a corner, click a corner and
-        press Delete to remove it.
+        press Delete to remove it. Shift+click a second corner to straighten everything
+        between them. Click inside a hole to select it.
       </p>
 
       <label className="field">
@@ -69,24 +71,57 @@ export default function OutlinePanel({
           <button className={draftTool === "corners" ? "active" : ""}
                   onClick={() => onDraftTool("corners")}
                   title="Drag, add and remove corners (shortcut: E)">Edit corners</button>
+          <button className={draftTool === "erase" ? "active" : ""}
+                  onClick={() => onDraftTool("erase")}
+                  title="Draw a shape over a wrong part; it is cut out (shortcut: X)">Erase</button>
+          <button className={draftTool === "add" ? "active" : ""}
+                  onClick={() => onDraftTool("add")}
+                  title="Draw a shape over a missing part; it is added (shortcut: A)">Add</button>
           <button className={draftTool === "refine" ? "active" : ""}
                   onClick={() => onDraftTool("refine")} disabled={!canRefine || !modelReady}
                   title="Click inside to include, Alt+click to exclude; SAM redraws (shortcut: F)">
             Refine with clicks
           </button>
         </div>
+        {(draftTool === "erase" || draftTool === "add") && (
+          <p className="muted small">Click around the part to {draftTool === "erase"
+            ? "cut out" : "add"}, double-click to finish. Ctrl+Z undoes it.</p>
+        )}
         {draftTool === "refine" && (
           <p className="muted small">Click to include an area, Alt+click to exclude one. SAM
             redraws the outline (your corner edits are replaced).</p>
         )}
         <div className="row">
           <button onClick={onUndo} disabled={!draft.history.length} title="Ctrl+Z">Undo</button>
-          <button onClick={onDeleteCorner} disabled={!draft.selectedVertex} title="Delete key">
-            Delete corner
-          </button>
+          <button onClick={onDeleteCorner} disabled={!draft.selectedVertex || draft.rangeEnd}
+                  title="Delete key">Delete corner</button>
+          {draft.selectedHole && (
+            <button onClick={onRemoveHole} title="Delete key">Remove hole</button>
+          )}
+        </div>
+        {draft.rangeEnd && (
+          <div className="row">
+            <button className="primary" onClick={onStraighten} disabled={!removingCount}
+                    title="Replace the orange corners with a straight line (shortcut: S)">
+              Straighten ({removingCount} corners)
+            </button>
+            <button onClick={onFlip} title="Straighten the other way round instead">
+              Flip side
+            </button>
+          </div>
+        )}
+        <div className="row">
+          <span className="muted small grow-left">Simplify: drop corners within</span>
+          {[1, 2, 4].map((px) => (
+            <button key={px} className="small-button" onClick={() => onSimplify(px)}
+                    title={`Remove corners that are within ${px} pixel(s) of a straight line`}>
+              {px} px
+            </button>
+          ))}
         </div>
         <p className="muted small">
           {cornerCount(draft.geometry)} corners · {holeCount(draft.geometry)} holes
+          {draft.rangeEnd ? " · orange corners will be removed" : ""}
         </p>
       </div>
 

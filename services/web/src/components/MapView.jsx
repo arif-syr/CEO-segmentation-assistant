@@ -12,8 +12,12 @@
 //   area    drag a rectangle to mark a labeled area
 // While a draft is open (`draftTool`):
 //   corners drag a corner, click an edge to add one, click a corner to
-//           select it (Delete removes it), Alt+click removes a corner
+//           select it, Shift+click a second corner to select the stretch
+//           between them, click inside a hole to select it, Alt+click
+//           removes a corner
 //   refine  click to include (Alt+click to exclude) and let SAM redo it
+//   erase   draw a shape; it is cut out of the outline
+//   add     draw a shape; it is merged into the outline
 import { useEffect, useRef } from "react";
 import Collection from "ol/Collection.js";
 import Feature from "ol/Feature.js";
@@ -35,7 +39,7 @@ import { buffer, getHeight, getWidth } from "ol/extent.js";
 import "ol/ol.css";
 
 import { api } from "../api.js";
-import { nearestVertex } from "../draft.js";
+import { holeAt, nearestVertex } from "../draft.js";
 import {
   BOX_STYLE, areaStyle, draftStyles, pointStyle, savedStyle, suggestionStyle,
 } from "../styles.js";
@@ -58,6 +62,7 @@ export default function MapView({
   areas = [],
   draft = null,
   draftTool = "corners",
+  highlight = {},
   mode = "select",
   selectedSuggestionId = null,
   focus = null,
@@ -68,6 +73,8 @@ export default function MapView({
   onDrawArea,
   onDraftChange,
   onVertexSelect,
+  onHoleSelect,
+  onDraftShape,
 }) {
   const target = useRef(null);
   const mapRef = useRef(null);
@@ -81,7 +88,7 @@ export default function MapView({
   const layers = useRef({});
   // latest props for map listeners
   const live = useRef({});
-  live.current = { mode, draft, draftTool, onPick, onPoint, onVertexSelect, frame };
+  live.current = { mode, draft, draftTool, onPick, onPoint, onVertexSelect, onHoleSelect, frame };
 
   // create the map once
   useEffect(() => {
@@ -99,14 +106,19 @@ export default function MapView({
       controls: defaultControls().extend([new ScaleLine()]),
     });
     map.on("singleclick", (event) => {
-      const { mode, draft, draftTool, onPick, onPoint, onVertexSelect } = live.current;
+      const { mode, draft, draftTool, onPick, onPoint, onVertexSelect, onHoleSelect } = live.current;
       const exclude = event.originalEvent.altKey;
       if (draft) {
         if (draftTool === "refine") {
           onPoint?.(event.coordinate, { exclude });
-        } else if (!exclude) { // Alt+click is the Modify tool's corner removal
+        } else if (draftTool === "corners" && !exclude) { // Alt+click: Modify removes the corner
           const tolerance = map.getView().getResolution() * CORNER_PICK_PIXELS;
-          onVertexSelect?.(nearestVertex(draft.geometry, event.coordinate, tolerance));
+          const corner = nearestVertex(draft.geometry, event.coordinate, tolerance);
+          if (corner) {
+            onVertexSelect?.(corner, { extend: event.originalEvent.shiftKey });
+          } else {
+            onHoleSelect?.(holeAt(draft.geometry, event.coordinate));
+          }
         }
         return;
       }
@@ -204,7 +216,7 @@ export default function MapView({
     const feature = featureFrom(draft.geometry);
     feature.set("json", draft.geometry);
     s.draft.addFeature(feature);
-    layers.current.draft.setStyle(draftStyles(draft.selectedVertex));
+    layers.current.draft.setStyle(draftStyles(highlight));
     s.marks.addFeatures(
       draft.points.map((p) => new Feature({ geometry: new Point(p.mapCoordinate),
                                             include: p.label === 1 }))
@@ -214,7 +226,19 @@ export default function MapView({
       box.setStyle(BOX_STYLE);
       s.marks.addFeature(box);
     }
-  }, [draft]);
+  }, [draft, highlight]);
+
+  // erase / add: draw a shape to cut out of, or merge into, the draft
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !draft || (draftTool !== "erase" && draftTool !== "add")) return;
+    const draw = new Draw({ type: "Polygon" });
+    draw.on("drawend", (event) => {
+      onDraftShape?.(format.writeGeometryObject(event.feature.getGeometry()), draftTool);
+    });
+    map.addInteraction(draw);
+    return () => map.removeInteraction(draw);
+  }, [draft, draftTool, onDraftShape]);
 
   // corner editing of the draft
   useEffect(() => {
@@ -265,7 +289,7 @@ export default function MapView({
     map.getView().fit(buffer(extent, size * 0.6), { duration: 250 });
   }, [focus, saved, suggestions, areas]);
 
-  const cursor = draft ? (draftTool === "refine" ? "crosshair" : "default")
+  const cursor = draft ? (draftTool === "corners" ? "default" : "crosshair")
     : ["box", "click", "draw", "area"].includes(mode) ? "crosshair" : "default";
   return <div ref={target} className="map" style={{ cursor }} />;
 }

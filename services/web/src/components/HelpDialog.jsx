@@ -6,9 +6,13 @@ const SHORTCUTS = [
   ["4", "Draw: draw an outline by hand (double-click to finish)"],
   ["5", "Area: drag a rectangle to mark a labeled area (Areas tab)"],
   ["E", "While editing: edit corners"],
+  ["Shift+click", "Select a second corner; the stretch between them turns orange"],
+  ["S", "Straighten: replace the orange corners with a straight line"],
+  ["X", "While editing: Erase (draw a shape to cut out)"],
+  ["A", "While editing: Add (draw a shape to merge in)"],
   ["F", "While editing: refine with clicks (Alt+click excludes)"],
   ["H", "While editing: fill holes on/off"],
-  ["Delete", "Remove the selected corner (or Alt+click a corner)"],
+  ["Delete", "Remove the selected corner, hole, or orange stretch (Alt+click also removes a corner)"],
   ["Ctrl+Z", "Undo the last corner edit"],
   ["Enter", "Save the outline with its label"],
   ["Esc", "Cancel / close the outline"],
@@ -31,8 +35,12 @@ export default function HelpDialog({ onClose }) {
           <li><b>Mark one object.</b> Use <b>Box</b> (best for small fields or blurry
             imagery), <b>Click</b>, or <b>Draw</b> on the Outline tab.</li>
           <li><b>Adjust the outline.</b> Corners are white dots: drag one to move it, click an
-            edge to add one, click one and press Delete to remove it. Fill holes and smoothing
-            redo the outline from SAM's original. Refine with clicks lets SAM try again.</li>
+            edge to add one, click one and press Delete to remove it. To flatten a wobbly edge
+            or cut off a wrong lobe, click the corner on one side, Shift+click the corner on
+            the other side, and press Straighten (S). Click inside a hole and press Delete to
+            fill it. Erase and Add cut out or merge in a shape you draw. Simplify drops
+            corners that are nearly in line. Fill holes and smoothing redo the outline from
+            SAM's original. Refine with clicks lets SAM try again.</li>
           <li><b>Label and save.</b> Type or pick a label and press Save (Enter). SAM's
             original outline is kept next to your version.</li>
           <li><b>Mark the image complete</b> for a label (left panel) once every one of them
