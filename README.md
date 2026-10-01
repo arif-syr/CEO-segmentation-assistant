@@ -21,7 +21,8 @@ similar" all work against real imagery, with every proposal persisted to PostGIS
 | Interactive point prompts + logits refinement loop | Adapter extraction, held-out eval, HF Hub publish |
 | Text and exemplar `/segment/concept` | `SlurmBackend` against the real cluster ([docs/finetune-slurm.md](docs/finetune-slurm.md)) |
 | Full-scene tiled sweeps on GeoTIFF | CEO label import ([open-questions §A](docs/open-questions.md)) |
-| `PostgresRepository` against live PostGIS | Saving tiled-sweep results as annotations, `/annotations/geojson` (unit-tested only) |
+| `PostgresRepository` against live PostGIS, incl. migrations 002-004 | Saving tiled-sweep results as annotations (unit-tested only) |
+| Through the map UI's server (port 8081): image display, clicks in map coordinates, `/annotations/geojson`, labeled areas | The map UI used by a person in a browser |
 
 Fine-tuning code is complete and unit-tested (dataset export runs end-to-end on
 fixtures), but no checkpoint has been trained yet — there isn't enough accepted

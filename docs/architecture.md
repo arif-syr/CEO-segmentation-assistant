@@ -247,8 +247,13 @@ config generation for both backends, with ssh scripted for SLURM; the map
 UI's coordinate handling, click sessions and review queue (`npm test` in
 `services/web`).
 
-**Only unit-tested so far:** saving tiled-sweep results as annotations and
-`/annotations/geojson`, a training run, adapter extraction, held-out
+Also run live (2026-10-01), through the map UI's nginx: image display copies
+with partial downloads, clicks sent in the image's own CRS,
+`/annotations/geojson`, labeled areas and the submit rule, and schema
+migrations 002-004 on an existing database.
+
+**Only unit-tested so far:** saving tiled-sweep results as annotations, the
+map UI in a browser, a training run, adapter extraction, held-out
 evaluation, HF Hub publishing, and `SlurmBackend` against a real cluster.
 
 ## 8. Design decisions worth knowing (and why)
