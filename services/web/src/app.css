@@ -24,14 +24,18 @@ input, select { font: inherit; padding: 4px 6px; border: 1px solid var(--line); 
 
 .app {
   display: grid;
-  grid-template-columns: 260px 1fr 320px;
   grid-template-rows: 44px 1fr 28px;
-  grid-template-areas: "head head head" "left main right" "foot foot foot";
+  grid-template-areas: "head head head head head" "left lsplit main rsplit right" "foot foot foot foot foot";
   height: 100vh;
 }
+.splitter { cursor: col-resize; background: var(--line); }
+.splitter:hover, body.resizing .splitter { background: var(--accent); }
+.splitter.left { grid-area: lsplit; }
+.splitter.right { grid-area: rsplit; }
+body.resizing { user-select: none; cursor: col-resize; }
 header { grid-area: head; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
-aside.left { grid-area: left; overflow: auto; padding: 12px; background: var(--panel); border-right: 1px solid var(--line); }
-aside.right { grid-area: right; overflow: auto; padding: 12px; background: var(--panel); border-left: 1px solid var(--line); }
+aside.left { grid-area: left; overflow: auto; padding: 12px; background: var(--panel); }
+aside.right { grid-area: right; overflow: auto; padding: 12px; background: var(--panel); }
 main { grid-area: main; position: relative; min-width: 0; }
 footer { grid-area: foot; padding: 4px 16px; font-size: 12px; color: var(--muted); background: var(--panel); border-top: 1px solid var(--line); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
@@ -83,3 +87,21 @@ ul.plain { list-style: none; margin: 0; padding: 0; }
 .table tr.selected td { background: #e8f0ff; }
 .table select { font-size: 12px; padding: 1px 2px; }
 .small-button { padding: 0 6px; font-size: 12px; }
+
+.explain { font-size: 12px; color: var(--muted); margin: 0 0 10px; line-height: 1.4; }
+.warn { color: #8a6100; }
+.tight { gap: 8px; margin: 0; align-items: center; }
+.tool-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.tool { text-align: left; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 8px 10px; }
+.tool span { grid-column: 1 / -1; font-size: 12px; color: var(--muted); }
+kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: #fafbfc; color: var(--text); }
+.swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.label-row { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; align-items: center; }
+.label-row .check { margin: 2px 0; }
+.checks .check { margin: 2px 0; }
+section + section { border-top: 1px solid var(--line); padding-top: 12px; }
+.modal-backdrop { position: fixed; inset: 0; background: #0006; display: flex; align-items: center; justify-content: center; z-index: 100; }
+.modal { background: var(--panel); border-radius: 10px; padding: 20px; width: min(640px, 92vw); max-height: 86vh; overflow: auto; box-shadow: 0 10px 40px #0004; }
+.modal h1 { font-size: 18px; }
+.steps { padding-left: 20px; line-height: 1.5; }
+.steps li { margin-bottom: 6px; }

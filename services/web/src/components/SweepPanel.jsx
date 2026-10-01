@@ -19,6 +19,11 @@ export default function SweepPanel({
 
   return (
     <section>
+      <p className="explain">
+        A sweep searches the entire image for one label, piece by piece, without shrinking
+        it. Results become suggestions (Suggestions tab). Best for objects SAM recognizes by
+        name, like buildings or water.
+      </p>
       <h2>Sweep the whole image</h2>
       <div className="box">
         {!georeferenced ? (

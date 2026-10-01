@@ -1,46 +1,90 @@
-// Map styles: one color per review status; the selected outline is drawn
-// thicker with its score.
+// Map styles.
+//   saved outlines   colored by label
+//   suggestions      dashed yellow (unreviewed model output)
+//   draft            the outline being edited: blue edges, white corner dots
+//   areas            dashed rectangles colored by review status
+import MultiPoint from "ol/geom/MultiPoint.js";
+import Point from "ol/geom/Point.js";
 import { Circle, Fill, Stroke, Style, Text } from "ol/style.js";
 
-export const STATUS_COLORS = {
-  proposed: "#f5b700",
-  accepted: "#2bb24c",
-  rejected: "#e5484d",
-};
+import { labelColor } from "./layers.js";
+import { vertexAt, vertices } from "./draft.js";
 
 const cache = new Map();
 
-export function annotationStyle(feature, selectedId) {
-  const status = feature.get("status") ?? "proposed";
-  const selected = feature.getId() === selectedId;
-  if (status === "rejected" && !selected) return null; // hidden unless selected
-  const key = `${status}:${selected}`;
-  let style = cache.get(key);
-  if (!style) {
-    const color = STATUS_COLORS[status] ?? "#888";
-    style = new Style({
-      stroke: new Stroke({ color: selected ? "#2f7dff" : color, width: selected ? 3 : 2 }),
-      fill: new Fill({ color: `${color}${selected ? "40" : "26"}` }),
-    });
-    cache.set(key, style);
+function labelText(text) {
+  return new Text({
+    text,
+    font: "600 12px system-ui, sans-serif",
+    fill: new Fill({ color: "#fff" }),
+    stroke: new Stroke({ color: "#000", width: 3 }),
+    overflow: true,
+  });
+}
+
+export function savedStyle(feature, showLabels) {
+  const label = feature.get("label");
+  const key = `saved:${label}:${showLabels}`;
+  if (!cache.has(key)) {
+    const color = labelColor(label);
+    cache.set(key, new Style({
+      stroke: new Stroke({ color, width: 2 }),
+      fill: new Fill({ color: `${color}22` }),
+      text: showLabels ? labelText(label) : undefined,
+    }));
   }
-  if (!selected) return style;
-  const score = feature.get("score");
-  const text = [feature.get("label"), score == null ? null : score.toFixed(2)]
-    .filter(Boolean)
-    .join(" · ");
-  return [
-    style,
-    new Style({
-      text: new Text({
-        text,
-        font: "600 12px system-ui, sans-serif",
-        fill: new Fill({ color: "#fff" }),
-        stroke: new Stroke({ color: "#000", width: 3 }),
-        overflow: true,
+  return cache.get(key);
+}
+
+const SUGGESTION = new Style({
+  stroke: new Stroke({ color: "#f5b700", width: 2, lineDash: [6, 4] }),
+  fill: new Fill({ color: "#f5b70014" }),
+});
+
+export function suggestionStyle(feature, selectedId) {
+  if (feature.getId() !== selectedId) return SUGGESTION;
+  return new Style({
+    stroke: new Stroke({ color: "#f5b700", width: 4 }),
+    fill: new Fill({ color: "#f5b70033" }),
+    text: labelText(
+      [feature.get("label"), feature.get("score") == null ? null : feature.get("score").toFixed(2)]
+        .filter(Boolean).join(" · ")
+    ),
+  });
+}
+
+const DRAFT_EDGE = new Style({
+  stroke: new Stroke({ color: "#2f7dff", width: 2.5 }),
+  fill: new Fill({ color: "#2f7dff1f" }),
+});
+const CORNER = new Circle({
+  radius: 5,
+  fill: new Fill({ color: "#fff" }),
+  stroke: new Stroke({ color: "#2f7dff", width: 2 }),
+});
+const SELECTED_CORNER = new Circle({
+  radius: 7,
+  fill: new Fill({ color: "#e5484d" }),
+  stroke: new Stroke({ color: "#fff", width: 2 }),
+});
+
+// Edges and corners are drawn separately so corners read as handles.
+export function draftStyles(selectedVertex) {
+  return (feature) => {
+    const geometry = feature.get("json");
+    const styles = [
+      DRAFT_EDGE,
+      new Style({
+        image: CORNER,
+        geometry: () => new MultiPoint(vertices(geometry).map((v) => v.coordinate)),
       }),
-    }),
-  ];
+    ];
+    const selected = selectedVertex && vertexAt(geometry, selectedVertex);
+    if (selected) {
+      styles.push(new Style({ image: SELECTED_CORNER, geometry: new Point(selected) }));
+    }
+    return styles;
+  };
 }
 
 const POINT_STYLES = {
@@ -54,10 +98,14 @@ const POINT_STYLES = {
   }),
 };
 
-// click points: green = include, red = exclude
+// refinement clicks: green = include, red = exclude
 export function pointStyle(feature) {
   return POINT_STYLES[Boolean(feature.get("include"))];
 }
+
+export const BOX_STYLE = new Style({
+  stroke: new Stroke({ color: "#2f7dff", width: 1.5, lineDash: [4, 4] }),
+});
 
 export const AREA_COLORS = {
   draft: "#9aa4b2",
@@ -66,13 +114,12 @@ export const AREA_COLORS = {
   returned: "#e5484d",
 };
 
-// labeled areas: dashed outline, colored by review status
 export function areaStyle(feature) {
   const color = AREA_COLORS[feature.get("status")] ?? "#9aa4b2";
   return new Style({
     stroke: new Stroke({ color, width: 2, lineDash: [8, 6] }),
     text: new Text({
-      text: `${feature.get("label")} (${feature.get("status")})`,
+      text: `${feature.get("label")} area (${feature.get("status")})`,
       font: "600 12px system-ui, sans-serif",
       fill: new Fill({ color: "#fff" }),
       stroke: new Stroke({ color: "#000", width: 3 }),

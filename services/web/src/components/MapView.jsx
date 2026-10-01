@@ -1,13 +1,19 @@
-// The OpenLayers map: the selected image, its outlines, and the tools.
+// The OpenLayers map: the selected image, outlines, and the tools.
 //
 // The map object is created once; layers and view are swapped when the image
-// changes. Everything is in the image's own coordinates (see frame.js).
+// changes. Saved outlines and suggestions arrive in API coordinates and are
+// converted with frame.toMap; the draft is already in map coordinates.
 //
-// Tools (`mode`):
-//   select  click an outline to select it; drag its corners to edit
-//   click   each click is a point for SAM-3 (Alt+click = exclude)
+// Tools (`mode`, used while no draft is open):
+//   select  click a saved outline or suggestion to open it for editing
+//   box     drag a rectangle; SAM outlines the object inside it
+//   click   click an object; SAM outlines it
 //   draw    draw an outline by hand (double-click to finish)
 //   area    drag a rectangle to mark a labeled area
+// While a draft is open (`draftTool`):
+//   corners drag a corner, click an edge to add one, click a corner to
+//           select it (Delete removes it), Alt+click removes a corner
+//   refine  click to include (Alt+click to exclude) and let SAM redo it
 import { useEffect, useRef } from "react";
 import Collection from "ol/Collection.js";
 import Feature from "ol/Feature.js";
@@ -15,7 +21,8 @@ import Map from "ol/Map.js";
 import View from "ol/View.js";
 import GeoJSON from "ol/format/GeoJSON.js";
 import Point from "ol/geom/Point.js";
-import Draw from "ol/interaction/Draw.js";
+import { fromExtent } from "ol/geom/Polygon.js";
+import Draw, { createBox } from "ol/interaction/Draw.js";
 import Modify from "ol/interaction/Modify.js";
 import ImageLayer from "ol/layer/Image.js";
 import TileLayer from "ol/layer/WebGLTile.js";
@@ -28,79 +35,101 @@ import { buffer, getHeight, getWidth } from "ol/extent.js";
 import "ol/ol.css";
 
 import { api } from "../api.js";
-import { collectionToMap } from "../frame.js";
-import { annotationStyle, areaStyle, pointStyle } from "../styles.js";
-import { createBox } from "ol/interaction/Draw.js";
+import { nearestVertex } from "../draft.js";
+import {
+  BOX_STYLE, areaStyle, draftStyles, pointStyle, savedStyle, suggestionStyle,
+} from "../styles.js";
 
 const format = new GeoJSON();
+const CORNER_PICK_PIXELS = 9;
 
-export function geometryToJson(geometry) {
-  return format.writeGeometryObject(geometry);
+function featureFrom(json, id, properties = {}) {
+  const feature = format.readFeature({ type: "Feature", geometry: json, properties });
+  if (id) feature.setId(id);
+  return feature;
 }
 
 export default function MapView({
   image,
   frame,
-  annotations,
-  selectedId,
-  onSelect,
-  mode = "select",
-  clickPoints = [],
-  onMapClick,
-  onModify,
-  onDraw,
+  saved = [],
+  suggestions = [],
+  showLabels = true,
   areas = [],
+  draft = null,
+  draftTool = "corners",
+  mode = "select",
+  selectedSuggestionId = null,
+  focus = null,
+  onPick,
+  onBox,
+  onPoint,
+  onDraw,
   onDrawArea,
-  focus, // {id, nonce, kind?: "area"}: zoom to that outline/area when nonce changes
+  onDraftChange,
+  onVertexSelect,
 }) {
   const target = useRef(null);
   const mapRef = useRef(null);
-  const vectorRef = useRef(new VectorSource());
-  const pointsRef = useRef(new VectorSource());
-  const areasRef = useRef(new VectorSource());
-  const selectedRef = useRef(selectedId);
-  // latest callbacks, so map listeners never go stale
-  const handlers = useRef({});
-  handlers.current = { onSelect, onMapClick, onModify, onDraw, onDrawArea, mode };
+  const sources = useRef({
+    saved: new VectorSource(),
+    suggestions: new VectorSource(),
+    areas: new VectorSource(),
+    draft: new VectorSource(),
+    marks: new VectorSource(),
+  });
+  const layers = useRef({});
+  // latest props for map listeners
+  const live = useRef({});
+  live.current = { mode, draft, draftTool, onPick, onPoint, onVertexSelect, frame };
 
   // create the map once
   useEffect(() => {
+    const s = sources.current;
+    layers.current = {
+      areas: new VectorLayer({ source: s.areas, style: areaStyle, zIndex: 5 }),
+      saved: new VectorLayer({ source: s.saved, zIndex: 10 }),
+      suggestions: new VectorLayer({ source: s.suggestions, zIndex: 11 }),
+      draft: new VectorLayer({ source: s.draft, zIndex: 20 }),
+      marks: new VectorLayer({ source: s.marks, zIndex: 30 }),
+    };
     const map = new Map({
       target: target.current,
-      layers: [
-        new VectorLayer({
-          source: vectorRef.current,
-          style: (feature) => annotationStyle(feature, selectedRef.current),
-          zIndex: 10,
-        }),
-        new VectorLayer({ source: areasRef.current, style: areaStyle, zIndex: 5 }),
-        new VectorLayer({ source: pointsRef.current, style: pointStyle, zIndex: 20 }),
-      ],
+      layers: Object.values(layers.current),
       controls: defaultControls().extend([new ScaleLine()]),
     });
     map.on("singleclick", (event) => {
-      const { mode, onSelect, onMapClick } = handlers.current;
+      const { mode, draft, draftTool, onPick, onPoint, onVertexSelect } = live.current;
+      const exclude = event.originalEvent.altKey;
+      if (draft) {
+        if (draftTool === "refine") {
+          onPoint?.(event.coordinate, { exclude });
+        } else if (!exclude) { // Alt+click is the Modify tool's corner removal
+          const tolerance = map.getView().getResolution() * CORNER_PICK_PIXELS;
+          onVertexSelect?.(nearestVertex(draft.geometry, event.coordinate, tolerance));
+        }
+        return;
+      }
       if (mode === "click") {
-        onMapClick?.(event.coordinate, { exclude: event.originalEvent.altKey });
+        onPoint?.(event.coordinate, { exclude });
       } else if (mode === "select") {
-        const hit = map.forEachFeatureAtPixel(event.pixel, (f) => f, {
-          layerFilter: (l) => l.getSource() === vectorRef.current,
+        const hit = map.forEachFeatureAtPixel(event.pixel, (f, layer) => ({ f, layer }), {
+          layerFilter: (l) => l === layers.current.saved || l === layers.current.suggestions,
           hitTolerance: 3,
         });
-        onSelect?.(hit ? hit.getId() : null);
+        if (hit) onPick?.(hit.f.getId(), hit.layer === layers.current.saved ? "saved" : "suggestion");
       }
     });
     mapRef.current = map;
     return () => map.setTarget(undefined);
   }, []);
 
-  // image layer + view for the selected image
+  // image layer + view
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !image || !frame) return;
     let layer;
     let cancelled = false;
-
     if (frame.georeferenced) {
       const source = new GeoTIFF({
         sources: [{ url: api.displayUrl(image.image_id), nodata: 0 }],
@@ -134,97 +163,109 @@ export default function MapView({
     };
   }, [image, frame]);
 
-  // outlines
+  // saved outlines and suggestions
   useEffect(() => {
-    const source = vectorRef.current;
-    source.clear();
-    if (!annotations || !frame) return;
-    source.addFeatures(format.readFeatures(collectionToMap(annotations, frame)));
-  }, [annotations, frame]);
+    if (!frame) return;
+    const fill = (source, features) => {
+      source.clear();
+      source.addFeatures(
+        features.map((f) => featureFrom(frame.toMap(f.geometry), f.id, f.properties))
+      );
+    };
+    fill(sources.current.saved, saved);
+    fill(sources.current.suggestions, suggestions);
+  }, [saved, suggestions, frame]);
+
+  useEffect(() => {
+    layers.current.saved.setStyle((f) => savedStyle(f, showLabels));
+  }, [showLabels]);
+
+  useEffect(() => {
+    layers.current.suggestions.setStyle((f) => suggestionStyle(f, selectedSuggestionId));
+  }, [selectedSuggestionId]);
 
   // labeled areas
   useEffect(() => {
-    const source = areasRef.current;
+    const source = sources.current.areas;
     source.clear();
     if (!frame) return;
     source.addFeatures(
-      areas.map((area) => {
-        const feature = format.readFeature({
-          type: "Feature",
-          geometry: frame.toMap(area.geometry),
-          properties: { label: area.label, status: area.status },
-        });
-        feature.setId(area.area_id);
-        return feature;
-      })
+      areas.map((a) => featureFrom(frame.toMap(a.geometry), a.area_id,
+                                   { label: a.label, status: a.status }))
     );
   }, [areas, frame]);
 
-  // click points of the object being outlined
+  // the draft, its refinement clicks and its box
   useEffect(() => {
-    const source = pointsRef.current;
-    source.clear();
-    source.addFeatures(
-      clickPoints.map(
-        (p) => new Feature({ geometry: new Point(p.mapCoordinate), include: p.label === 1 })
-      )
+    const s = sources.current;
+    s.draft.clear();
+    s.marks.clear();
+    if (!draft) return;
+    const feature = featureFrom(draft.geometry);
+    feature.set("json", draft.geometry);
+    s.draft.addFeature(feature);
+    layers.current.draft.setStyle(draftStyles(draft.selectedVertex));
+    s.marks.addFeatures(
+      draft.points.map((p) => new Feature({ geometry: new Point(p.mapCoordinate),
+                                            include: p.label === 1 }))
     );
-  }, [clickPoints]);
+    if (draft.boxExtent) {
+      const box = new Feature({ geometry: fromExtent(draft.boxExtent) });
+      box.setStyle(BOX_STYLE);
+      s.marks.addFeature(box);
+    }
+  }, [draft]);
 
-  useEffect(() => {
-    selectedRef.current = selectedId;
-    vectorRef.current.changed();
-  }, [selectedId]);
-
-  // zoom to an outline on request
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !focus?.id) return;
-    const source = focus.kind === "area" ? areasRef.current : vectorRef.current;
-    const feature = source.getFeatureById(focus.id);
-    if (!feature) return;
-    const extent = feature.getGeometry().getExtent();
-    const size = Math.max(getWidth(extent), getHeight(extent));
-    map.getView().fit(buffer(extent, size * 1.5), { duration: 250 });
-  }, [focus, annotations, areas]);
-
-  // corner editing of the selected outline (select tool only)
+  // corner editing of the draft
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || mode !== "select" || !selectedId) return;
-    const feature = vectorRef.current.getFeatureById(selectedId);
+    if (!map || !draft || draftTool !== "corners") return;
+    const feature = sources.current.draft.getFeatures()[0];
     if (!feature) return;
-    const modify = new Modify({ features: new Collection([feature]) });
+    const modify = new Modify({ features: new Collection([feature]), pixelTolerance: 8 });
     modify.on("modifyend", () => {
-      handlers.current.onModify?.(selectedId, frame.toApi(geometryToJson(feature.getGeometry())));
+      onDraftChange?.(format.writeGeometryObject(feature.getGeometry()));
     });
     map.addInteraction(modify);
     return () => map.removeInteraction(modify);
-  }, [mode, selectedId, annotations, frame]);
+  }, [draft, draftTool, onDraftChange]);
 
-  // freehand outline drawing
+  // drawing tools (only while no draft is open)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || mode !== "draw" || !frame) return;
-    const draw = new Draw({ type: "Polygon" });
-    draw.on("drawend", (event) => {
-      handlers.current.onDraw?.(frame.toApi(geometryToJson(event.feature.getGeometry())));
-    });
+    if (!map || !frame || draft) return;
+    let draw = null;
+    if (mode === "box" || mode === "area") {
+      draw = new Draw({ type: "Circle", geometryFunction: createBox(), freehand: true });
+      draw.on("drawend", (event) => {
+        const geometry = event.feature.getGeometry();
+        if (mode === "box") onBox?.(geometry.getExtent());
+        else onDrawArea?.(frame.toApi(format.writeGeometryObject(geometry)));
+      });
+    } else if (mode === "draw") {
+      draw = new Draw({ type: "Polygon" });
+      draw.on("drawend", (event) => {
+        onDraw?.(frame.toApi(format.writeGeometryObject(event.feature.getGeometry())));
+      });
+    }
+    if (!draw) return;
     map.addInteraction(draw);
     return () => map.removeInteraction(draw);
-  }, [mode, frame]);
+  }, [mode, frame, draft, onBox, onDraw, onDrawArea]);
 
-  // labeled area rectangle
+  // zoom to an outline or area on request
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || mode !== "area" || !frame) return;
-    const draw = new Draw({ type: "Circle", geometryFunction: createBox() });
-    draw.on("drawend", (event) => {
-      handlers.current.onDrawArea?.(frame.toApi(geometryToJson(event.feature.getGeometry())));
-    });
-    map.addInteraction(draw);
-    return () => map.removeInteraction(draw);
-  }, [mode, frame]);
+    if (!map || !(focus?.id || focus?.extent)) return;
+    const source = sources.current[focus.layer ?? "saved"] ?? sources.current.saved;
+    const feature = focus.id ? source.getFeatureById(focus.id) : null;
+    const extent = focus.extent ?? feature?.getGeometry().getExtent();
+    if (!extent) return;
+    const size = Math.max(getWidth(extent), getHeight(extent)) || 1;
+    map.getView().fit(buffer(extent, size * 0.6), { duration: 250 });
+  }, [focus, saved, suggestions, areas]);
 
-  return <div ref={target} className={`map mode-${mode}`} />;
+  const cursor = draft ? (draftTool === "refine" ? "crosshair" : "default")
+    : ["box", "click", "draw", "area"].includes(mode) ? "crosshair" : "default";
+  return <div ref={target} className="map" style={{ cursor }} />;
 }

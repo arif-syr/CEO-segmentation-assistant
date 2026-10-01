@@ -1,0 +1,133 @@
+// Outline one object at a time: pick a tool, get an outline, adjust it, label
+// it, save it.
+import { cornerCount, holeCount } from "../draft.js";
+
+const TOOLS = [
+  ["box", "Box", "2", "Drag a rectangle around one object. SAM only looks inside it."],
+  ["click", "Click", "3", "Click one object. Works best on sharp imagery."],
+  ["draw", "Draw", "4", "Draw the outline yourself. Double-click to finish."],
+  ["select", "Open saved", "1", "Click a saved outline to change its shape or label."],
+];
+
+function percent(value) {
+  return value == null ? "–" : `${Math.round(value * 100)}%`;
+}
+
+export default function OutlinePanel({
+  mode, onMode, modelReady,
+  draft, draftInfo, draftTool, onDraftTool,
+  label, onLabel, labels,
+  onFillHoles, onSmoothing, onUndo, onDeleteCorner, onSave, onCancel, onRemove,
+}) {
+  if (!draft) {
+    return (
+      <section>
+        <p className="explain">
+          Outline one object at a time. Pick a tool, mark the object on the map, then adjust
+          the outline and save it with a label.
+        </p>
+        <h2>Tool</h2>
+        <div className="tool-list">
+          {TOOLS.map(([value, text, key, help]) => (
+            <button key={value} className={`tool ${mode === value ? "active" : ""}`}
+                    onClick={() => onMode(value)} title={`Shortcut: ${key}`}>
+              <b>{text}</b> <kbd>{key}</kbd>
+              <span>{help}</span>
+            </button>
+          ))}
+        </div>
+        {!modelReady && (mode === "box" || mode === "click") && (
+          <p className="warn small">The model is still loading; Box and Click work once the
+            status at the top says ready.</p>
+        )}
+      </section>
+    );
+  }
+
+  const fromModel = Boolean(draftInfo?.hasOriginal);
+  // refining a saved outline would create a second one; edit its corners instead
+  const canRefine = fromModel && draft.kind !== "saved";
+  return (
+    <section>
+      <p className="explain">
+        {draft.kind === "saved" ? "Editing a saved outline." : "Adjust the outline, then save it."}
+        {" "}Drag a white corner to move it, click an edge to add a corner, click a corner and
+        press Delete to remove it.
+      </p>
+
+      <label className="field">
+        Label
+        <input list="label-options" value={label} onChange={(e) => onLabel(e.target.value)}
+               placeholder="e.g. field" autoFocus />
+        <datalist id="label-options">
+          {labels.map((l) => <option key={l.label} value={l.label} />)}
+        </datalist>
+      </label>
+
+      <div className="box">
+        <div className="row">
+          <button className={draftTool === "corners" ? "active" : ""}
+                  onClick={() => onDraftTool("corners")}
+                  title="Drag, add and remove corners (shortcut: E)">Edit corners</button>
+          <button className={draftTool === "refine" ? "active" : ""}
+                  onClick={() => onDraftTool("refine")} disabled={!canRefine || !modelReady}
+                  title="Click inside to include, Alt+click to exclude; SAM redraws (shortcut: F)">
+            Refine with clicks
+          </button>
+        </div>
+        {draftTool === "refine" && (
+          <p className="muted small">Click to include an area, Alt+click to exclude one. SAM
+            redraws the outline (your corner edits are replaced).</p>
+        )}
+        <div className="row">
+          <button onClick={onUndo} disabled={!draft.history.length} title="Ctrl+Z">Undo</button>
+          <button onClick={onDeleteCorner} disabled={!draft.selectedVertex} title="Delete key">
+            Delete corner
+          </button>
+        </div>
+        <p className="muted small">
+          {cornerCount(draft.geometry)} corners · {holeCount(draft.geometry)} holes
+        </p>
+      </div>
+
+      {fromModel && (
+        <div className="box">
+          <label className="check" title="Fill every hole inside the outline (shortcut: H)">
+            <input type="checkbox" checked={draft.cleanup.fill_holes}
+                   onChange={(e) => onFillHoles(e.target.checked)} />
+            Fill holes
+          </label>
+          <label className="check" title="Round off sharp corners">
+            Smoothing
+            <select value={draft.cleanup.smoothing} onChange={(e) => onSmoothing(e.target.value)}>
+              <option value="off">off</option>
+              <option value="light">light</option>
+              <option value="strong">strong</option>
+            </select>
+          </label>
+          <p className="muted small">These redo the outline from SAM's original; corner edits
+            are replaced.</p>
+        </div>
+      )}
+
+      {draftInfo && (
+        <dl className="details">
+          <dt>Model confidence</dt><dd>{percent(draftInfo.score)}</dd>
+          {draft.kind === "saved" && <><dt>Unchanged from model</dt><dd>{percent(draftInfo.edit_iou)}</dd></>}
+        </dl>
+      )}
+
+      <div className="row">
+        <button className="primary" onClick={onSave} disabled={!label.trim()} title="Enter">
+          Save as “{label || "…"}”
+        </button>
+        <button onClick={onCancel} title="Esc">{draft.kind === "saved" ? "Close" : "Cancel"}</button>
+        {draft.kind === "saved" && (
+          <button className="danger" onClick={onRemove} title="Mark this outline rejected">
+            Remove
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}

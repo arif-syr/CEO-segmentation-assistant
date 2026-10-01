@@ -1,63 +1,89 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { api } from "./api.js";
-import { addPoint, clickRequest, emptySession, withResult } from "./clickSession.js";
+import { boxToApi, deleteVertex, edit, extentOf, newDraft, undo } from "./draft.js";
 import { imageFrame } from "./frame.js";
+import { defaultVisibility, toggleLabel, visibleFeatures } from "./layers.js";
+import { nextId, reviewQueue, sweepsIn } from "./review.js";
 import AreasPanel from "./components/AreasPanel.jsx";
+import CompletePanel from "./components/CompletePanel.jsx";
+import HelpDialog from "./components/HelpDialog.jsx";
 import ImageList from "./components/ImageList.jsx";
+import LabelsPanel from "./components/LabelsPanel.jsx";
+import LayersPanel from "./components/LayersPanel.jsx";
 import MapView from "./components/MapView.jsx";
-import ReviewPanel from "./components/ReviewPanel.jsx";
-import SegmentPanel from "./components/SegmentPanel.jsx";
+import OutlinePanel from "./components/OutlinePanel.jsx";
+import Splitter from "./components/Splitter.jsx";
+import SuggestionsPanel from "./components/SuggestionsPanel.jsx";
 import SweepPanel from "./components/SweepPanel.jsx";
 import TablePanel from "./components/TablePanel.jsx";
-import { nextId, reviewQueue, sweepsIn } from "./review.js";
 
-const MODE_KEYS = { 1: "select", 2: "click", 3: "draw", 4: "area" };
+const MODE_KEYS = { 1: "select", 2: "box", 3: "click", 4: "draw", 5: "area" };
 const TABS = {
-  outline: "Outline", review: "Review", sweep: "Sweep", areas: "Areas", table: "Table",
+  outline: ["Outline", "Outline one object at a time"],
+  suggestions: ["Suggestions", "Find similar objects and review them one by one"],
+  sweep: ["Sweep", "Search the whole image for one label"],
+  areas: ["Areas", "Mark rectangles that are fully outlined, for review"],
+  table: ["Table", "Every outline on this image"],
 };
+const DEFAULT_CLEANUP = { fill_holes: false, smoothing: "off" };
 
+function stored(key, fallback) {
+  try {
+    const value = localStorage.getItem(key);
+    return value ? { ...fallback, ...JSON.parse(value) } : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function store(key, value) {
+  try {
+    localStorage.setItem(key, typeof value === "string" ? value : JSON.stringify(value));
+  } catch {
+    /* storage unavailable: settings just aren't remembered */
+  }
+}
 function basename(path) {
   return path.split("/").pop();
 }
-
-// the last sweep started on each image survives a page reload
-function rememberedSweep(imageId) {
-  try {
-    return localStorage.getItem(`sweep:${imageId}`);
-  } catch {
-    return null;
-  }
+function asMulti(geometry) {
+  return geometry.type === "Polygon"
+    ? { type: "MultiPolygon", coordinates: [geometry.coordinates] }
+    : geometry;
 }
-function rememberSweep(imageId, jobId) {
-  try {
-    localStorage.setItem(`sweep:${imageId}`, jobId);
-  } catch {
-    /* storage unavailable: the sweep still runs, it is just not remembered */
-  }
-}
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 export default function App() {
   const [health, setHealth] = useState(null);
   const [images, setImages] = useState([]);
   const [imageId, setImageId] = useState(null);
   const [annotations, setAnnotations] = useState(null);
-  const [selectedId, setSelectedId] = useState(null);
+  const [areas, setAreas] = useState([]);
+  const [waiting, setWaiting] = useState([]);
+  const [labels, setLabels] = useState([]);
+  const [imageLabels, setImageLabels] = useState([]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [help, setHelp] = useState(false);
 
-  const [mode, setMode] = useState("select");
+  const [mode, setMode] = useState("box");
   const [label, setLabel] = useState("field");
-  const [pointMode, setPointMode] = useState("include");
-  const [session, setSession] = useState(emptySession);
+  const [draft, setDraft] = useState(null);
+  const [draftInfo, setDraftInfo] = useState(null);
+  const [draftTool, setDraftTool] = useState("corners");
 
   const [tab, setTab] = useState("outline");
-  const [filters, setFilters] = useState({ origin: "all", minScore: 0 });
+  const [visibility, setVisibility] = useState(() => stored("visibility", defaultVisibility));
+  const [showLabels, setShowLabels] = useState(true);
+  const [widths, setWidths] = useState(() => stored("widths", { left: 280, right: 340 }));
+  const [filters, setFilters] = useState({ origin: "all", minScore: 0, jobId: null });
+  const [suggestionId, setSuggestionId] = useState(null);
   const [useExample, setUseExample] = useState(true);
   const [focus, setFocus] = useState(null);
   const [job, setJob] = useState(null);
-  const [areas, setAreas] = useState([]);
-  const [waiting, setWaiting] = useState([]);
+
+  useEffect(() => store("visibility", visibility), [visibility]);
+  useEffect(() => store("widths", widths), [widths]);
 
   const image = images.find((i) => i.image_id === imageId) ?? null;
   const frame = useMemo(() => {
@@ -69,53 +95,59 @@ export default function App() {
       return null;
     }
   }, [image]);
-  const selected = useMemo(
-    () => annotations?.features.find((f) => f.id === selectedId)?.properties ?? null,
-    [annotations, selectedId]
-  );
   const modelReady = health?.status === "ready";
-  const queue = useMemo(() => reviewQueue(annotations, filters), [annotations, filters]);
-  const sweeps = useMemo(() => sweepsIn(annotations), [annotations]);
-  const currentIndex = queue.indexOf(selectedId);
 
-  const show = useCallback((id) => {
-    setSelectedId(id);
-    if (id) setFocus({ id, nonce: Date.now() });
-  }, []);
+  const shownLayers = useMemo(
+    () => visibleFeatures(
+      annotations,
+      { ...visibility, suggestions: visibility.suggestions || tab === "suggestions" },
+      draft?.annotationId
+    ),
+    [annotations, visibility, tab, draft?.annotationId]
+  );
+  const queue = useMemo(
+    () => reviewQueue(annotations, filters).filter((id) => id !== draft?.annotationId),
+    [annotations, filters, draft?.annotationId]
+  );
+  const sweeps = useMemo(() => sweepsIn(annotations), [annotations]);
+  const imageNames = useMemo(
+    () => Object.fromEntries(images.map((i) => [i.image_id, basename(i.source_uri)])),
+    [images]
+  );
+
+  // --- plumbing ------------------------------------------------------------
 
   const report = useCallback((error) => setMessage(error.message ?? String(error)), []);
 
-  // run an API action with a busy flag and error reporting
-  const run = useCallback(
-    async (text, action) => {
-      setBusy(true);
-      setMessage(text);
-      try {
-        const result = await action();
-        setMessage("");
-        return result;
-      } catch (error) {
-        report(error);
-        return undefined;
-      } finally {
-        setBusy(false);
-      }
-    },
-    [report]
-  );
+  const run = useCallback(async (text, action) => {
+    setBusy(true);
+    setMessage(text);
+    try {
+      const result = await action();
+      setMessage("");
+      return result;
+    } catch (error) {
+      report(error);
+      return undefined;
+    } finally {
+      setBusy(false);
+    }
+  }, [report]);
 
-  const refreshImages = useCallback(
-    () => api.listImages().then(setImages).catch(report),
-    [report]
-  );
-  // outlines and area counts change together, so they are reloaded together
-  const refreshAnnotations = useCallback(() => {
-    const submitted = api.listAreas({ status: "submitted" }).then(setWaiting);
-    if (!imageId) return submitted.catch(report);
+  const refreshImages = useCallback(() => api.listImages().then(setImages).catch(report), [report]);
+
+  // everything that depends on outlines reloads together
+  const refresh = useCallback(() => {
+    const shared = Promise.all([
+      api.listAreas({ status: "submitted" }).then(setWaiting),
+      api.listLabels().then(setLabels),
+    ]);
+    if (!imageId) return shared.catch(report);
     return Promise.all([
+      shared,
       api.annotationsGeojson(imageId).then(setAnnotations),
       api.listAreas({ imageId }).then(setAreas),
-      submitted,
+      api.imageLabels(imageId).then(setImageLabels),
     ]).catch(report);
   }, [imageId, report]);
 
@@ -131,6 +163,314 @@ export default function App() {
     api.scanImages().catch(() => {}).finally(refreshImages);
   }, [refreshImages]);
 
+  useEffect(() => {
+    setAnnotations(null);
+    setAreas([]);
+    setImageLabels([]);
+    setDraft(null);
+    setSuggestionId(null);
+    refresh();
+  }, [refresh]);
+
+  // --- the draft (one object at a time) ------------------------------------
+
+  const openFromRecord = useCallback((record, kind, extra = {}) => {
+    const geometry = frame.toMap(asMulti(record.geometry));
+    setDraft(newDraft({
+      annotationId: record.annotation_id,
+      geometry,
+      kind,
+      label: record.label,
+      cleanup: record.prompt?.cleanup ?? DEFAULT_CLEANUP,
+      ...extra,
+    }));
+    setDraftInfo({
+      score: record.score,
+      edit_iou: record.edit_iou,
+      hasOriginal: Boolean(record.original_geometry),
+    });
+    setDraftTool("corners");
+    if (record.label && record.label !== "unlabeled") setLabel(record.label);
+  }, [frame]);
+
+  const openOutline = useCallback(async (id, kind) => {
+    const record = await run("Opening…", () => api.getAnnotation(id));
+    if (!record) return;
+    openFromRecord(record, kind);
+    setTab("outline");
+    setFocus({ extent: extentOf(frame.toMap(asMulti(record.geometry))), nonce: Date.now() });
+  }, [run, openFromRecord, frame]);
+
+  // run SAM (box and/or clicks) and open the result as the draft
+  const segment = useCallback(async ({ box, points, priorId, boxExtent, cleanup }) => {
+    if (!modelReady) {
+      setMessage("The model is not ready yet; see the status at the top right.");
+      return;
+    }
+    const created = await run("SAM is outlining…", () => api.segment({
+      imageId,
+      box,
+      points: points.map(({ x, y, label: l }) => ({ x, y, label: l })),
+      label: label.trim() || "unlabeled",
+      priorId,
+      cleanup,
+    }));
+    if (!created) return;
+    const record = await api.getAnnotation(created.annotation_id).catch(report);
+    if (!record) return;
+    openFromRecord(record, "model", { box, boxExtent, points });
+    await refresh();
+  }, [modelReady, run, imageId, label, report, openFromRecord, refresh]);
+
+  const onBox = useCallback((extent) => {
+    segment({ box: boxToApi(extent, frame.pointToApi), boxExtent: extent, points: [],
+              cleanup: DEFAULT_CLEANUP });
+  }, [segment, frame]);
+
+  const onPoint = useCallback((coordinate, { exclude }) => {
+    const [x, y] = frame.pointToApi(coordinate);
+    const point = { x, y, label: exclude ? 0 : 1, mapCoordinate: coordinate };
+    if (draft) {
+      if (draft.dirty && !window.confirm("Refining redraws the outline; your corner edits will be replaced. Continue?")) return;
+      segment({ box: draft.box, boxExtent: draft.boxExtent, points: [...draft.points, point],
+                priorId: draft.annotationId, cleanup: draft.cleanup });
+    } else {
+      segment({ box: null, points: [point], cleanup: DEFAULT_CLEANUP });
+    }
+  }, [frame, draft, segment]);
+
+  const onDraw = useCallback(async (geometry) => {
+    const created = await run("Saving…", () =>
+      api.createAnnotation({ image_id: imageId, geometry, label: label.trim() || "unlabeled" })
+    );
+    if (!created) return;
+    openFromRecord(created, "saved");
+    await refresh();
+    setMessage("Drawn outline saved. Adjust it or change its label, then press Save.");
+  }, [run, imageId, label, openFromRecord, refresh]);
+
+  const onDraftChange = useCallback((geometry) => setDraft((d) => d && edit(d, geometry)), []);
+  const onVertexSelect = useCallback(
+    (ref) => setDraft((d) => d && { ...d, selectedVertex: ref }), []
+  );
+
+  const deleteCorner = useCallback(() => {
+    if (!draft?.selectedVertex) return;
+    const geometry = deleteVertex(draft.geometry, draft.selectedVertex);
+    if (!geometry) {
+      setMessage("A shape needs at least three corners.");
+      return;
+    }
+    setDraft(edit(draft, geometry));
+  }, [draft]);
+
+  const reclean = useCallback(async (cleanup) => {
+    if (!draft) return;
+    if (draft.dirty && !window.confirm("This redoes the outline from SAM's original; your corner edits will be replaced. Continue?")) return;
+    const record = await run("Redoing outline…", () =>
+      api.recleanAnnotation(draft.annotationId, cleanup)
+    );
+    if (!record) return;
+    openFromRecord(record, draft.kind, {
+      box: draft.box, boxExtent: draft.boxExtent, points: draft.points,
+    });
+    await refresh();
+  }, [draft, run, openFromRecord, refresh]);
+
+  const closeDraft = useCallback(() => {
+    setDraft(null);
+    setDraftInfo(null);
+  }, []);
+
+  const save = useCallback(async () => {
+    if (!draft || !label.trim()) return;
+    const fields = { status: "accepted", label: label.trim() };
+    if (draft.dirty) {
+      fields.geometry = frame.toApi(draft.geometry);
+      fields.edit_method = "vertex_edit";
+    }
+    const saved = await run("Saving…", () => api.updateAnnotation(draft.annotationId, fields));
+    if (!saved) return;
+    closeDraft();
+    await refresh();
+    setMessage(`Saved as “${saved.label}”. Mark the next object.`);
+  }, [draft, label, frame, run, closeDraft, refresh]);
+
+  const cancel = useCallback(async () => {
+    if (!draft) return;
+    if (draft.dirty && !window.confirm("Discard your changes to this outline?")) return;
+    if (draft.kind === "model") {
+      // an unsaved model outline: keep it as a rejected example, not a suggestion
+      await run("Discarding…", () =>
+        api.updateAnnotation(draft.annotationId, { status: "rejected" })
+      );
+    }
+    closeDraft();
+    await refresh();
+  }, [draft, run, closeDraft, refresh]);
+
+  const removeOutline = useCallback(async () => {
+    if (!draft || !window.confirm("Remove this outline? It is kept as a rejected example.")) return;
+    await run("Removing…", () => api.updateAnnotation(draft.annotationId, { status: "rejected" }));
+    closeDraft();
+    await refresh();
+  }, [draft, run, closeDraft, refresh]);
+
+  const selectImage = useCallback(async (id) => {
+    if (id === imageId) return;
+    if (draft?.kind === "model") {
+      await api.updateAnnotation(draft.annotationId, { status: "rejected" }).catch(() => {});
+    }
+    setImageId(id);
+  }, [imageId, draft]);
+
+  // --- suggestions -----------------------------------------------------------
+
+  const showSuggestion = useCallback((id) => {
+    setSuggestionId(id);
+    if (id) setFocus({ id, layer: "suggestions", nonce: Date.now() });
+  }, []);
+
+  const step = useCallback(
+    (direction) => showSuggestion(nextId(queue, suggestionId, direction)),
+    [queue, suggestionId, showSuggestion]
+  );
+
+  const reviewSuggestion = useCallback(async (fields) => {
+    const index = queue.indexOf(suggestionId);
+    if (index < 0) return;
+    const rest = queue.filter((id) => id !== suggestionId);
+    const following = rest[index] ?? rest[0] ?? null;
+    await run("Saving…", () => api.updateAnnotation(suggestionId, fields));
+    await refresh();
+    showSuggestion(following);
+  }, [queue, suggestionId, run, refresh, showSuggestion]);
+
+  const acceptAll = useCallback(async () => {
+    if (!window.confirm(`Accept all ${queue.length} suggestions as “${label}”?`)) return;
+    await run(`Accepting ${queue.length}…`, async () => {
+      for (let i = 0; i < queue.length; i += 10) {
+        await Promise.all(queue.slice(i, i + 10).map((id) =>
+          api.updateAnnotation(id, { status: "accepted", label: label.trim() })
+        ));
+      }
+    });
+    await refresh();
+  }, [queue, label, run, refresh]);
+
+  const exampleId = draft?.kind === "saved" ? draft.annotationId : null;
+  const findSimilar = useCallback(async () => {
+    const result = await run("Looking for similar objects…", () => api.findSimilar({
+      imageId,
+      text: label.trim(),
+      exampleIds: useExample && exampleId ? [exampleId] : [],
+      cleanup: DEFAULT_CLEANUP,
+    }));
+    if (!result) return;
+    await refresh();
+    setFilters({ origin: "similar", minScore: 0, jobId: null });
+    setMessage(`Found ${result.instances.length} suggestion(s).`);
+    const best = [...result.instances].sort((a, b) => (b.score ?? 0) - (a.score ?? 0))[0];
+    showSuggestion(best?.annotation_id ?? null);
+  }, [run, imageId, label, useExample, exampleId, refresh, showSuggestion]);
+
+  // --- sweeps ---------------------------------------------------------------
+
+  useEffect(() => {
+    setJob(null);
+    let jobId = null;
+    try {
+      jobId = imageId && localStorage.getItem(`sweep:${imageId}`);
+    } catch { /* no storage */ }
+    if (jobId) api.getJob(jobId).then(setJob).catch(() => setJob(null));
+  }, [imageId]);
+
+  useEffect(() => {
+    if (!job || !["queued", "running"].includes(job.status)) return;
+    const timer = setTimeout(async () => {
+      try {
+        const latest = await api.getJob(job.job_id);
+        setJob(latest);
+        if (latest.status === "succeeded") {
+          await refresh();
+          setMessage(`Sweep finished: ${latest.result?.annotation_count ?? 0} suggestions to review.`);
+        }
+      } catch (error) {
+        report(error);
+      }
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [job, refresh, report]);
+
+  const startSweep = useCallback(async ({ tileSize, overlap }) => {
+    const created = await run("Starting sweep…", () =>
+      api.startSweep({ imageId, text: label.trim(), tileSize, overlap })
+    );
+    if (!created) return;
+    store(`sweep:${imageId}`, created.job_id);
+    setJob({ job_id: created.job_id, status: created.status });
+  }, [run, imageId, label]);
+
+  const reviewSweep = useCallback((jobId) => {
+    const next = { origin: "sweep", minScore: 0, jobId };
+    setFilters(next);
+    setTab("suggestions");
+    showSuggestion(reviewQueue(annotations, next)[0] ?? null);
+  }, [annotations, showSuggestion]);
+
+  const discardSweep = useCallback(async (sweep) => {
+    if (!window.confirm(`Discard ${sweep.proposed} unreviewed suggestions from this sweep?`)) return;
+    const result = await run("Discarding…", () => api.discardSweep(sweep.jobId));
+    if (result) setMessage(`Discarded ${result.deleted} suggestions.`);
+    await refresh();
+  }, [run, refresh]);
+
+  // --- areas, labels, images -------------------------------------------------
+
+  const drawArea = useCallback(async (geometry) => {
+    const created = await run("Saving area…", () =>
+      api.createArea({ imageId, label: label.trim(), geometry })
+    );
+    setMode("box");
+    await refresh();
+    if (created) setMessage(`Area saved. Outline every “${label}” inside it, then submit it.`);
+  }, [run, imageId, label, refresh]);
+
+  const zoomArea = useCallback((area) => {
+    selectImage(area.image_id);
+    setFocus({ id: area.area_id, layer: "areas", nonce: Date.now() });
+  }, [selectImage]);
+
+  const actOnArea = useCallback(async (area, action) => {
+    if (action === "delete") {
+      if (!window.confirm(`Delete this “${area.label}” area? Its outlines are kept.`)) return;
+      await run("Deleting area…", () => api.deleteArea(area.area_id));
+    } else {
+      let note;
+      if (action === "return") {
+        note = window.prompt("What needs fixing?");
+        if (note === null) return;
+      }
+      await run("Saving…", () => api.areaAction(area.area_id, action, note));
+    }
+    await refresh();
+  }, [run, refresh]);
+
+  const toggleComplete = useCallback(async (name, complete) => {
+    await run("Saving…", () => api.setImageLabel(imageId, name, complete));
+    await Promise.all([refresh(), refreshImages()]);
+  }, [run, imageId, refresh, refreshImages]);
+
+  const renameLabel = useCallback(async (old) => {
+    const next = window.prompt(`Rename “${old}” on every image to:`, old);
+    if (next === null || !next.trim() || next.trim() === old) return;
+    const result = await run("Renaming…", () => api.renameLabel({ old, new: next.trim() }));
+    if (!result) return;
+    if (label === old) setLabel(next.trim());
+    await Promise.all([refresh(), refreshImages()]);
+    setMessage(`Renamed ${result.annotations} outline(s) and ${result.areas} area(s).`);
+  }, [run, label, refresh, refreshImages]);
+
   const scan = useCallback(async () => {
     const result = await run("Scanning data/images/…", () => api.scanImages());
     if (!result) return;
@@ -144,8 +484,8 @@ export default function App() {
   const upload = useCallback(async (file) => {
     const created = await run(`Uploading ${file.name}…`, () => api.uploadImage(file));
     await refreshImages();
-    if (created) setImageId(created.image_id);
-  }, [run, refreshImages]);
+    if (created) selectImage(created.image_id);
+  }, [run, refreshImages, selectImage]);
 
   const saveProvenance = useCallback(async (id, fields) => {
     const updated = await run("Saving…", () => api.updateImage(id, fields));
@@ -155,364 +495,181 @@ export default function App() {
 
   const updateOutline = useCallback(async (id, fields) => {
     await run("Saving…", () => api.updateAnnotation(id, fields));
-    await refreshAnnotations();
-  }, [run, refreshAnnotations]);
+    await refresh();
+  }, [run, refresh]);
 
-  useEffect(() => {
-    setAnnotations(null);
-    setAreas([]);
-    setSelectedId(null);
-    setSession(emptySession);
-    refreshAnnotations();
-  }, [refreshAnnotations]);
-
-  const newObject = useCallback(() => setSession(emptySession), []);
-
-  const handleMapClick = useCallback(
-    async (coordinate, { exclude }) => {
-      if (busy) return;
-      if (!modelReady) {
-        setMessage("The model is not ready yet; see the status at the top right.");
-        return;
-      }
-      const include = !exclude && pointMode === "include";
-      const next = addPoint(session, frame.pointToApi(coordinate), coordinate, include);
-      setSession(next);
-      const result = await run("Outlining…", () =>
-        api.segmentClick(clickRequest(next, imageId, label))
-      );
-      if (!result) {
-        setSession(session); // drop the point that failed
-        return;
-      }
-      setSession(withResult(next, result.annotation_id));
-      await refreshAnnotations();
-      setSelectedId(result.annotation_id);
-    },
-    [busy, modelReady, pointMode, session, frame, imageId, label, run, refreshAnnotations]
-  );
-
-  const handleModify = useCallback(
-    async (id, geometry) => {
-      await run("Saving shape…", () =>
-        api.updateAnnotation(id, { geometry, edit_method: "vertex_edit" })
-      );
-      await refreshAnnotations();
-    },
-    [run, refreshAnnotations]
-  );
-
-  const handleDraw = useCallback(
-    async (geometry) => {
-      const created = await run("Saving outline…", () =>
-        api.createAnnotation({ image_id: imageId, geometry, label })
-      );
-      await refreshAnnotations();
-      if (created) {
-        setSelectedId(created.annotation_id);
-        setMode("select");
-      }
-    },
-    [run, imageId, label, refreshAnnotations]
-  );
-
-  const review = useCallback(
-    async (fields, text) => {
-      if (!selectedId) return;
-      await run(text, () => api.updateAnnotation(selectedId, fields));
-      if (fields.status) newObject();
-      await refreshAnnotations();
-    },
-    [selectedId, run, newObject, refreshAnnotations]
-  );
-  const accept = useCallback(
-    () => review({ status: "accepted", label: label || undefined }, "Accepting…"),
-    [review, label]
-  );
-  const reject = useCallback(() => review({ status: "rejected" }, "Rejecting…"), [review]);
-  const relabel = useCallback(() => review({ label }, "Relabeling…"), [review, label]);
-
-  // --- review queue -------------------------------------------------------
-
-  const step = useCallback((direction) => show(nextId(queue, selectedId, direction)), [
-    queue, selectedId, show,
-  ]);
-
-  const reviewCurrent = useCallback(
-    async (fields) => {
-      if (currentIndex < 0) return;
-      const rest = queue.filter((id) => id !== selectedId);
-      const following = rest[currentIndex] ?? rest[0] ?? null;
-      await run("Saving…", () => api.updateAnnotation(selectedId, fields));
-      await refreshAnnotations();
-      show(following);
-    },
-    [currentIndex, queue, selectedId, run, refreshAnnotations, show]
-  );
-
-  const acceptAll = useCallback(async () => {
-    if (!window.confirm(`Accept all ${queue.length} proposals shown as “${label}”?`)) return;
-    await run(`Accepting ${queue.length}…`, async () => {
-      for (let i = 0; i < queue.length; i += 10) {
-        await Promise.all(
-          queue.slice(i, i + 10).map((id) =>
-            api.updateAnnotation(id, { status: "accepted", label })
-          )
-        );
-      }
-    });
-    await refreshAnnotations();
-  }, [queue, label, run, refreshAnnotations]);
-
-  const findSimilar = useCallback(async () => {
-    const exampleIds = useExample && selected?.status === "accepted" ? [selectedId] : [];
-    const result = await run("Finding similar objects…", () =>
-      api.findSimilar({ imageId, text: label, exampleIds })
-    );
-    if (!result) return;
-    await refreshAnnotations();
-    setFilters({ origin: "similar", minScore: 0 });
-    setMessage(`Found ${result.instances.length} candidate(s).`);
-    const best = [...result.instances].sort((a, b) => (b.score ?? 0) - (a.score ?? 0))[0];
-    show(best?.annotation_id ?? null);
-  }, [useExample, selected, selectedId, run, imageId, label, refreshAnnotations, show]);
-
-  // --- sweeps --------------------------------------------------------------
-
-  useEffect(() => {
-    setJob(null);
-    const jobId = imageId && rememberedSweep(imageId);
-    if (jobId) api.getJob(jobId).then(setJob).catch(() => setJob(null));
-  }, [imageId]);
-
-  // poll a running sweep; reload outlines when it finishes
-  useEffect(() => {
-    if (!job || !["queued", "running"].includes(job.status)) return;
-    const timer = setTimeout(async () => {
-      try {
-        const latest = await api.getJob(job.job_id);
-        setJob(latest);
-        if (latest.status === "succeeded") {
-          await refreshAnnotations();
-          setMessage(`Sweep finished: ${latest.result?.annotation_count ?? 0} outlines to review.`);
-        }
-      } catch (error) {
-        report(error);
-      }
-    }, 3000);
-    return () => clearTimeout(timer);
-  }, [job, refreshAnnotations, report]);
-
-  const startSweep = useCallback(
-    async ({ tileSize, overlap }) => {
-      const created = await run("Starting sweep…", () =>
-        api.startSweep({ imageId, text: label, tileSize, overlap })
-      );
-      if (!created) return;
-      rememberSweep(imageId, created.job_id);
-      setJob({ job_id: created.job_id, status: created.status });
-    },
-    [run, imageId, label]
-  );
-
-  const reviewSweep = useCallback(
-    (jobId) => {
-      const nextFilters = { origin: "sweep", minScore: 0, jobId };
-      setFilters(nextFilters);
-      setTab("review");
-      show(reviewQueue(annotations, nextFilters)[0] ?? null);
-    },
-    [annotations, show]
-  );
-
-  const discardSweep = useCallback(
-    async (sweep) => {
-      if (!window.confirm(`Discard ${sweep.proposed} unreviewed outlines from this sweep? ` +
-                          "Accepted and rejected ones are kept.")) return;
-      const result = await run("Discarding…", () => api.discardSweep(sweep.jobId));
-      if (result) setMessage(`Discarded ${result.deleted} outlines.`);
-      await refreshAnnotations();
-    },
-    [run, refreshAnnotations]
-  );
-
-  // --- labeled areas -------------------------------------------------------
-
-  const drawArea = useCallback(
-    async (geometry) => {
-      const created = await run("Saving area…", () =>
-        api.createArea({ imageId, label, geometry })
-      );
-      setMode("select");
-      await refreshAnnotations();
-      if (created) setMessage(`Area saved. Outline every “${label}” inside it, then submit.`);
-    },
-    [run, imageId, label, refreshAnnotations]
-  );
-
-  const zoomArea = useCallback((area) => {
-    setImageId(area.image_id);
-    setFocus({ id: area.area_id, kind: "area", nonce: Date.now() });
+  const chooseMode = useCallback((value) => {
+    setMode(value);
+    if (value === "area") setTab("areas");
   }, []);
 
-  const actOnArea = useCallback(
-    async (area, action) => {
-      if (action === "delete") {
-        if (!window.confirm(`Delete this “${area.label}” area? Its outlines are kept.`)) return;
-        await run("Deleting area…", () => api.deleteArea(area.area_id));
-      } else {
-        let note;
-        if (action === "return") {
-          note = window.prompt("What needs fixing?");
-          if (note === null) return;
-        }
-        await run("Saving…", () => api.areaAction(area.area_id, action, note));
-      }
-      await refreshAnnotations();
-    },
-    [run, refreshAnnotations]
-  );
+  // --- keyboard ----------------------------------------------------------------
 
-  const imageNames = useMemo(
-    () => Object.fromEntries(images.map((i) => [i.image_id, basename(i.source_uri)])),
-    [images]
-  );
-
-  // keyboard shortcuts (ignored while typing in a field)
   useEffect(() => {
     const onKey = (event) => {
-      if (["INPUT", "SELECT", "TEXTAREA"].includes(event.target.tagName)) return;
-      const inReview = tab === "review";
-      if (MODE_KEYS[event.key]) setMode(MODE_KEYS[event.key]);
-      else if (event.key === "Escape") newObject();
-      else if (event.key === "a" && selectedId) {
-        inReview ? reviewCurrent({ status: "accepted", label }) : accept();
-      } else if (event.key === "r" && selectedId) {
-        inReview ? reviewCurrent({ status: "rejected" }) : reject();
-      } else if (inReview && event.key === "n") step(1);
-      else if (inReview && event.key === "p") step(-1);
+      const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(event.target.tagName);
+      if (help) {
+        if (event.key === "Escape") setHelp(false);
+        return;
+      }
+      if (draft && event.key === "Enter") { event.preventDefault(); save(); return; }
+      if (draft && event.key === "Escape") { cancel(); return; }
+      if (typing) return;
+      const key = event.key.toLowerCase();
+      if (event.key === "?") setHelp(true);
+      else if (draft) {
+        if ((event.ctrlKey || event.metaKey) && key === "z") { event.preventDefault(); setDraft(undo(draft)); }
+        else if (event.key === "Delete" || event.key === "Backspace") deleteCorner();
+        else if (key === "e") setDraftTool("corners");
+        else if (key === "f" && draftInfo?.hasOriginal && draft.kind !== "saved") setDraftTool("refine");
+        else if (key === "h" && draftInfo?.hasOriginal) reclean({ ...draft.cleanup, fill_holes: !draft.cleanup.fill_holes });
+      } else if (MODE_KEYS[event.key]) chooseMode(MODE_KEYS[event.key]);
+      else if (tab === "suggestions") {
+        if (key === "n") step(1);
+        else if (key === "p") step(-1);
+        else if (key === "a") reviewSuggestion({ status: "accepted", label: label.trim() });
+        else if (key === "x") reviewSuggestion({ status: "rejected" });
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [tab, newObject, accept, reject, reviewCurrent, step, selectedId, label]);
+  }, [help, draft, draftInfo, tab, label, save, cancel, deleteCorner, reclean, chooseMode,
+      step, reviewSuggestion]);
+
+  // --- layout ----------------------------------------------------------------
+
+  const gridStyle = { gridTemplateColumns: `${widths.left}px 6px 1fr 6px ${widths.right}px` };
+  const dragLeft = useCallback((x) => setWidths((w) => ({ ...w, left: clamp(x, 180, 560) })), []);
+  const dragRight = useCallback(
+    (x) => setWidths((w) => ({ ...w, right: clamp(window.innerWidth - x, 260, 680) })), []
+  );
 
   return (
-    <div className="app">
+    <div className="app" style={gridStyle}>
       <header>
         <h1>Segmentation Assistant</h1>
-        <span className={`health ${health?.status ?? "unknown"}`}>
-          model: {health?.status ?? "…"}
-          {health?.error ? ` (${health.error})` : ""}
-        </span>
+        <div className="row tight">
+          <span className={`health ${health?.status ?? "unknown"}`}
+                title="Whether SAM-3 is loaded and ready on the server">
+            model: {health?.status ?? "…"}{health?.error ? ` (${health.error})` : ""}
+          </span>
+          <button onClick={() => setHelp(true)} title="How to use this tool (shortcut: ?)">? Help</button>
+        </div>
       </header>
+
       <aside className="left">
         <h2>Images</h2>
-        <ImageList images={images} selectedId={imageId} onSelect={setImageId}
+        <ImageList images={images} selectedId={imageId} onSelect={selectImage}
                    onUpload={upload} onScan={scan} onSaveProvenance={saveProvenance} />
+        {image && (
+          <>
+            <CompletePanel imageLabels={imageLabels} allLabels={labels} onToggle={toggleComplete} />
+            <LayersPanel visibility={visibility} onChange={setVisibility}
+                         showLabels={showLabels} onShowLabels={setShowLabels} />
+          </>
+        )}
+        <LabelsPanel labels={labels} hiddenLabels={visibility.hiddenLabels}
+                     onToggleLabel={(l) => setVisibility((v) => toggleLabel(v, l))}
+                     onRename={renameLabel} />
       </aside>
+      <Splitter side="left" onDrag={dragLeft} />
+
       <main>
         {image ? (
           <MapView
             image={image}
             frame={frame}
-            annotations={annotations}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
+            saved={shownLayers.saved}
+            suggestions={shownLayers.suggestions}
+            showLabels={showLabels}
+            areas={visibility.areas ? areas : []}
+            draft={draft}
+            draftTool={draftTool}
             mode={mode}
-            clickPoints={session.points}
-            onMapClick={handleMapClick}
-            onModify={handleModify}
-            onDraw={handleDraw}
-            areas={areas}
-            onDrawArea={drawArea}
+            selectedSuggestionId={suggestionId}
             focus={focus}
+            onPick={openOutline}
+            onBox={onBox}
+            onPoint={onPoint}
+            onDraw={onDraw}
+            onDrawArea={drawArea}
+            onDraftChange={onDraftChange}
+            onVertexSelect={onVertexSelect}
           />
         ) : (
-          <p className="muted center">Pick an image on the left.</p>
+          <p className="muted center">Pick an image on the left, or press ? for help.</p>
         )}
       </main>
+      <Splitter side="right" onDrag={dragRight} />
+
       <aside className="right">
         {image && (
-          <label className="field label-field">
-            Label for new and accepted outlines
-            <input value={label} onChange={(e) => setLabel(e.target.value)} />
-          </label>
-        )}
-        {image && (
-          <nav className="tabs">
-            {Object.entries(TABS).map(([value, text]) => (
-              <button key={value} className={tab === value ? "active" : ""}
-                      onClick={() => setTab(value)}>
-                {text}{value === "review" && queue.length ? ` (${queue.length})` : ""}
-              </button>
-            ))}
-          </nav>
-        )}
-        {image && tab === "review" && (
-          <ReviewPanel
-            label={label}
-            selected={selected}
-            useExample={useExample}
-            onUseExample={setUseExample}
-            onFindSimilar={findSimilar}
-            modelReady={modelReady}
-            queue={queue}
-            currentIndex={currentIndex}
-            filters={filters}
-            onFilters={setFilters}
-            onStep={step}
-            onAccept={() => reviewCurrent({ status: "accepted", label })}
-            onReject={() => reviewCurrent({ status: "rejected" })}
-            onEdit={() => { setMode("select"); setTab("outline"); }}
-            onAcceptAll={acceptAll}
-          />
-        )}
-        {image && tab === "table" && (
-          <TablePanel annotations={annotations} selectedId={selectedId}
-                      onShow={show} onUpdate={updateOutline} />
-        )}
-        {image && tab === "areas" && (
-          <AreasPanel
-            label={label}
-            mode={mode}
-            onDrawMode={() => setMode(mode === "area" ? "select" : "area")}
-            areas={areas}
-            waiting={waiting}
-            imageNames={imageNames}
-            onZoom={zoomArea}
-            onAction={actOnArea}
-          />
-        )}
-        {image && tab === "sweep" && (
-          <SweepPanel
-            image={image}
-            label={label}
-            modelReady={modelReady}
-            job={job}
-            onStart={startSweep}
-            sweeps={sweeps}
-            onReview={reviewSweep}
-            onDiscard={discardSweep}
-          />
-        )}
-        {image && tab === "outline" && (
-          <SegmentPanel
-            mode={mode}
-            onMode={setMode}
-            label={label}
-            pointMode={pointMode}
-            onPointMode={setPointMode}
-            session={session}
-            onNewObject={newObject}
-            selected={selected}
-            onAccept={accept}
-            onReject={reject}
-            onRelabel={relabel}
-            modelReady={modelReady}
-          />
+          <>
+            <nav className="tabs">
+              {Object.entries(TABS).map(([value, [text, hint]]) => (
+                <button key={value} className={tab === value ? "active" : ""} title={hint}
+                        onClick={() => setTab(value)}>
+                  {text}{value === "suggestions" && queue.length ? ` (${queue.length})` : ""}
+                </button>
+              ))}
+            </nav>
+            {tab !== "outline" && (
+              <label className="field">
+                Label
+                <input list="label-options" value={label} onChange={(e) => setLabel(e.target.value)} />
+                <datalist id="label-options">
+                  {labels.map((l) => <option key={l.label} value={l.label} />)}
+                </datalist>
+              </label>
+            )}
+            {tab === "outline" && (
+              <OutlinePanel
+                mode={mode} onMode={chooseMode} modelReady={modelReady}
+                draft={draft} draftInfo={draftInfo} draftTool={draftTool} onDraftTool={setDraftTool}
+                label={label} onLabel={setLabel} labels={labels}
+                onFillHoles={(fill) => reclean({ ...draft.cleanup, fill_holes: fill })}
+                onSmoothing={(smoothing) => reclean({ ...draft.cleanup, smoothing })}
+                onUndo={() => setDraft(undo(draft))} onDeleteCorner={deleteCorner}
+                onSave={save} onCancel={cancel} onRemove={removeOutline}
+              />
+            )}
+            {tab === "suggestions" && (
+              <SuggestionsPanel
+                label={label} exampleId={exampleId} useExample={useExample}
+                onUseExample={setUseExample} onFindSimilar={findSimilar} modelReady={modelReady}
+                queue={queue} currentIndex={queue.indexOf(suggestionId)}
+                filters={filters} onFilters={setFilters} onStep={step}
+                onAccept={() => reviewSuggestion({ status: "accepted", label: label.trim() })}
+                onReject={() => reviewSuggestion({ status: "rejected" })}
+                onEdit={() => suggestionId && openOutline(suggestionId, "suggestion")}
+                onAcceptAll={acceptAll}
+              />
+            )}
+            {tab === "sweep" && (
+              <SweepPanel image={image} label={label} modelReady={modelReady} job={job}
+                          onStart={startSweep} sweeps={sweeps} onReview={reviewSweep}
+                          onDiscard={discardSweep} />
+            )}
+            {tab === "areas" && (
+              <AreasPanel label={label} mode={mode}
+                          onDrawMode={() => chooseMode(mode === "area" ? "box" : "area")}
+                          areas={areas} waiting={waiting} imageNames={imageNames}
+                          onZoom={zoomArea} onAction={actOnArea} />
+            )}
+            {tab === "table" && (
+              <TablePanel annotations={annotations} selectedId={draft?.annotationId}
+                          onShow={(id) => {
+                            const status = annotations?.features.find((f) => f.id === id)?.properties.status;
+                            openOutline(id, status === "proposed" ? "suggestion" : "saved");
+                          }}
+                          onUpdate={updateOutline} />
+            )}
+          </>
         )}
       </aside>
+
       <footer>{busy ? "Working… " : ""}{message}</footer>
+      {help && <HelpDialog onClose={() => setHelp(false)} />}
     </div>
   );
 }

@@ -52,13 +52,14 @@ export const api = {
   createAnnotation: (body) => request("/annotations", { method: "POST", body }),
 
   // text and/or accepted outlines used as examples -> every similar object
-  findSimilar: ({ imageId, text, exampleIds = [] }) =>
+  findSimilar: ({ imageId, text, exampleIds = [], cleanup }) =>
     request("/segment/concept", {
       method: "POST",
       body: {
         image_id: imageId,
         text: text || null,
         exemplars: exampleIds.map((id) => ({ annotation_id: id })),
+        cleanup,
       },
     }),
 
@@ -79,16 +80,32 @@ export const api = {
     request(`/areas/${areaId}`, { method: "PUT", body: { action, note: note ?? null } }),
   deleteArea: (areaId) => request(`/areas/${areaId}`, { method: "DELETE" }),
 
-  // points: [{x, y, label}] in the image's own coordinates (label 1 = include)
-  segmentClick: ({ imageId, points, label, priorId }) =>
+  // box [xmin, ymin, xmax, ymax] and/or points [{x, y, label}] in the image's
+  // own coordinates (point label 1 = include, 0 = exclude)
+  segment: ({ imageId, points = [], box = null, label, priorId = null, cleanup }) =>
     request("/segment/interactive", {
       method: "POST",
       body: {
         image_id: imageId,
         points,
+        box,
         label,
         coord_space: "image",
-        prior_annotation_id: priorId ?? null,
+        prior_annotation_id: priorId,
+        cleanup,
       },
     }),
+  getAnnotation: (id) => request(`/annotations/${id}`),
+  recleanAnnotation: (id, cleanup) =>
+    request(`/annotations/${id}/clean`, { method: "POST", body: cleanup }),
+
+  imageLabels: (imageId) => request(`/images/${imageId}/labels`),
+  setImageLabel: (imageId, label, complete) =>
+    request(`/images/${imageId}/labels/${encodeURIComponent(label)}`, {
+      method: "PUT",
+      body: { complete },
+    }),
+  listLabels: () => request("/labels"),
+  renameLabel: ({ old, new: next, imageId = null }) =>
+    request("/labels/rename", { method: "POST", body: { old, new: next, image_id: imageId } }),
 };

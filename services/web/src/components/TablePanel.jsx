@@ -15,6 +15,8 @@ export default function TablePanel({ annotations, selectedId, onShow, onUpdate }
   );
   return (
     <section>
+      <p className="explain">Every outline on this image. Click a row to open it; set its
+        training split or reject it here.</p>
       <div className="row between">
         <h2>Outlines ({rows.length})</h2>
         <select value={status} onChange={(e) => setStatus(e.target.value)}>

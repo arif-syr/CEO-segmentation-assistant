@@ -64,6 +64,11 @@ export default function AreasPanel({
 }) {
   return (
     <section>
+      <p className="explain">
+        For large images: mark a rectangle, outline every “{label || "…"}” inside it, and
+        submit it for review. A reviewer approves it or returns it with a note. Use
+        “Complete for this image” (left) instead when the whole image is done.
+      </p>
       <h2>Labeled areas</h2>
       <div className="box">
         <p className="muted small">
@@ -71,7 +76,7 @@ export default function AreasPanel({
           submit. Only approved areas are used for training.
         </p>
         <button className={mode === "area" ? "active" : ""} onClick={onDrawMode}
-                disabled={!label} title="Shortcut: 4">
+                disabled={!label} title="Shortcut: 5">
           {mode === "area" ? "Drag on the map…" : `Draw a “${label}” area`}
         </button>
       </div>
