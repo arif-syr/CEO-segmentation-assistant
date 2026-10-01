@@ -23,6 +23,7 @@ import GeoTIFF from "ol/source/GeoTIFF.js";
 import ImageStatic from "ol/source/ImageStatic.js";
 import VectorSource from "ol/source/Vector.js";
 import { defaults as defaultControls, ScaleLine } from "ol/control.js";
+import { buffer, getHeight, getWidth } from "ol/extent.js";
 import "ol/ol.css";
 
 import { api } from "../api.js";
@@ -46,6 +47,7 @@ export default function MapView({
   onMapClick,
   onModify,
   onDraw,
+  focus, // {id, nonce}: zoom to that outline whenever nonce changes
 }) {
   const target = useRef(null);
   const mapRef = useRef(null);
@@ -149,6 +151,17 @@ export default function MapView({
     selectedRef.current = selectedId;
     vectorRef.current.changed();
   }, [selectedId]);
+
+  // zoom to an outline on request
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !focus?.id) return;
+    const feature = vectorRef.current.getFeatureById(focus.id);
+    if (!feature) return;
+    const extent = feature.getGeometry().getExtent();
+    const size = Math.max(getWidth(extent), getHeight(extent));
+    map.getView().fit(buffer(extent, size * 1.5), { duration: 250 });
+  }, [focus, annotations]);
 
   // corner editing of the selected outline (select tool only)
   useEffect(() => {

@@ -44,6 +44,17 @@ export const api = {
   updateAnnotation: (id, fields) => request(`/annotations/${id}`, { method: "PUT", body: fields }),
   createAnnotation: (body) => request("/annotations", { method: "POST", body }),
 
+  // text and/or accepted outlines used as examples -> every similar object
+  findSimilar: ({ imageId, text, exampleIds = [] }) =>
+    request("/segment/concept", {
+      method: "POST",
+      body: {
+        image_id: imageId,
+        text: text || null,
+        exemplars: exampleIds.map((id) => ({ annotation_id: id })),
+      },
+    }),
+
   // points: [{x, y, label}] in the image's own coordinates (label 1 = include)
   segmentClick: ({ imageId, points, label, priorId }) =>
     request("/segment/interactive", {
