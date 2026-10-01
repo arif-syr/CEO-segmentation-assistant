@@ -128,6 +128,29 @@ def geometry_to_pixel_box(
     return [min(cols), min(rows), max(cols), max(rows)]
 
 
+def image_to_pixel(
+    points: list[tuple[float, float]], source_uri: str, georeferenced: bool
+) -> list[tuple[float, float]]:
+    """Image-CRS coordinates -> pixel (col, row). Pixel-space images pass through."""
+    if not georeferenced:
+        return list(points)
+    import rasterio
+
+    with rasterio.open(source_uri) as src:
+        inverse = ~src.transform
+    return [tuple(inverse * (x, y)) for x, y in points]
+
+
+def image_box_to_pixel(box: list[float], source_uri: str, georeferenced: bool) -> list[float]:
+    """[xmin, ymin, xmax, ymax] in image CRS -> pixel box (rows flip for north-up)."""
+    xmin, ymin, xmax, ymax = box
+    corners = image_to_pixel(
+        [(xmin, ymin), (xmin, ymax), (xmax, ymin), (xmax, ymax)], source_uri, georeferenced
+    )
+    cols, rows = [c for c, _ in corners], [r for _, r in corners]
+    return [min(cols), min(rows), max(cols), max(rows)]
+
+
 def read_raster_transform(source_uri: str):
     """Affine transform of a GeoTIFF, or None if it has none (identity)."""
     import rasterio

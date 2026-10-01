@@ -91,5 +91,9 @@ class Settings:
         default = Path(__file__).resolve().parents[2] / "storage" / "migrations"
         return Path(os.environ.get("MIGRATIONS_DIR", default))
 
+    def display_dir(self) -> Path:
+        """Browser-ready display copies of GeoTIFFs (app/display.py)."""
+        return self.data_dir / "display"
+
     def outputs_dir(self) -> Path:
         return self.data_dir / "outputs"

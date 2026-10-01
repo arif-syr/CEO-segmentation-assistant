@@ -74,6 +74,7 @@ scripts/                 download_sentinel2.py: free Sentinel-2 test images
 data/                    runtime volume, mounted into api/ui/finetune at /data
   images/                source imagery — drop files here and they self-register
   logits/                saved low-res masks, for the click-refinement loop
+  display/               browser-ready copies of GeoTIFFs (rebuilt if deleted)
   outputs/               tiled job artifacts, one folder per job
 ```
 
@@ -135,6 +136,12 @@ default).
 `/segment/tiled` saves every polygon from a finished sweep as a `proposed`
 annotation tagged with the job id. `DELETE /segment/jobs/{id}/annotations`
 discards a sweep's unreviewed proposals.
+
+`GET /images/{id}/display` serves the image to a browser map: for GeoTIFFs
+a Cloud-Optimized GeoTIFF copy (8-bit RGB, same projection, built on first
+request under `data/display/`), for PNGs the file itself. Map clients send
+clicks with `"coord_space": "image"` (the image's own CRS); the API converts
+them to pixels.
 
 `/areas` marks a region where every object of a label is outlined, then
 moves it through review (`submit`, `approve`, `return` with a note,

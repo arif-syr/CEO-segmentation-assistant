@@ -70,7 +70,11 @@ class InteractiveSegmentRequest(BaseModel):
         default=None,
         description="Reload that annotation's low-res logits as a mask prompt (refinement loop)",
     )
-    coord_space: Literal["pixel", "lonlat"] = "pixel"
+    coord_space: Literal["pixel", "lonlat", "image"] = Field(
+        default="pixel",
+        description="pixel (column/row), lonlat, or image (the image's own CRS, "
+        "what a map showing the image uses; same as pixel for PNGs)",
+    )
     label: str = Field(default="unlabeled", description="Class label to record on the annotation")
 
     @model_validator(mode="after")
@@ -103,6 +107,9 @@ class ConceptSegmentRequest(BaseModel):
     image_id: UUID
     text: str | None = None
     exemplars: list[ExemplarRef] = Field(default_factory=list)
+    coord_space: Literal["pixel", "image"] = Field(
+        default="pixel", description="Coordinate space of raw exemplar boxes"
+    )
 
     @model_validator(mode="after")
     def _needs_text_or_exemplars(self) -> "ConceptSegmentRequest":

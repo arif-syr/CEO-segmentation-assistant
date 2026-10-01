@@ -1,7 +1,11 @@
 import asyncio
 import uuid
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse
+
+from ..display import build_display_cog
 
 from ..imaging import inspect_image
 from ..repository import IMAGE_PROVENANCE_FIELDS
@@ -66,3 +70,33 @@ async def update_image(
     fields = body.model_dump(exclude_unset=True)
     record = await repo.update_image(image_id, fields)
     return _to_response(record)
+
+
+# one builder per image at a time; a second request waits for the first
+_display_locks: dict[uuid.UUID, asyncio.Lock] = {}
+
+
+@router.get("/{image_id}/display")
+async def image_display(image_id: uuid.UUID, request: Request) -> FileResponse:
+    """The image as a browser map can read it.
+
+    GeoTIFF: a Cloud-Optimized GeoTIFF copy (8-bit RGB, same projection and
+    pixel grid), built on first request and cached under data/display/.
+    Supports HTTP Range requests, so the map fetches only what it shows.
+    PNG: the file itself.
+    """
+    state = request.app.state
+    image = await state.repo.get_image(image_id)
+    if image is None:
+        raise HTTPException(status_code=404, detail="image not found")
+    if not Path(image.source_uri).is_file():
+        raise HTTPException(status_code=404, detail=f"image file missing: {image.source_uri}")
+    if image.kind == "png":
+        return FileResponse(image.source_uri, media_type="image/png")
+
+    path = state.settings.display_dir() / f"{image.image_id}.tif"
+    lock = _display_locks.setdefault(image.image_id, asyncio.Lock())
+    async with lock:
+        if not path.is_file():
+            await asyncio.to_thread(build_display_cog, image.source_uri, path)
+    return FileResponse(path, media_type="image/tiff")

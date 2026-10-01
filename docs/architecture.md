@@ -203,6 +203,15 @@ Serving the result is a **configuration change, not a code change**: set
 restart the API. It downloads the adapter and applies it on top of the base
 model at startup (`samgeo_backend.py`, `_load_adapter`).
 
+### Showing images in a browser
+
+`GET /images/{id}/display` (`services/api/app/display.py`) serves a
+Cloud-Optimized GeoTIFF copy of each GeoTIFF: a GeoTIFF laid out so a web map
+can fetch only the parts it is showing, with zoomed-out copies built in. It
+is 8-bit RGB on the same pixel grid and projection, with 0 meaning "no data".
+The model still reads the original file. Map clients send clicks in the
+image's own CRS (`coord_space: "image"`) and the API converts them to pixels.
+
 ## 6. The coordinate honesty rule (GeoTIFF vs PNG)
 
 A **GeoTIFF** is an image that knows where it is on Earth: it carries a

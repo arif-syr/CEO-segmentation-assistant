@@ -26,6 +26,7 @@ import uuid
 
 from fastapi import APIRouter, HTTPException, Request
 
+from ..geo import image_box_to_pixel, image_to_pixel
 from ..repository import AnnotationRecord, JobRecord, as_multipolygon
 from ..schemas import (
     ConceptInstance,
@@ -105,6 +106,21 @@ async def segment_interactive(
 
         mask_input = await asyncio.to_thread(np.load, prior.logits_uri)
 
+    # Map clicks arrive in the image's own CRS; the model works in pixels.
+    points_xy = [(p.x, p.y) for p in body.points]
+    box = body.box
+    coord_space = body.coord_space
+    if coord_space == "image":
+        georeferenced = bool(image.crs)
+        points_xy = await asyncio.to_thread(
+            image_to_pixel, points_xy, image.source_uri, georeferenced
+        )
+        if box is not None:
+            box = await asyncio.to_thread(
+                image_box_to_pixel, box, image.source_uri, georeferenced
+            )
+        coord_space = "pixel"
+
     settings = state.settings
     # Single ambiguous click benefits from multimask; refinements and
     # multi-prompt requests are unambiguous (per SAM's own guidance).
@@ -120,11 +136,11 @@ async def segment_interactive(
             result = await asyncio.to_thread(
                 state.backend.predict_interactive,
                 image,
-                [(p.x, p.y) for p in body.points] or None,
+                points_xy or None,
                 [p.label for p in body.points] or None,
-                body.box,
+                box,
                 mask_input,
-                body.coord_space,
+                coord_space,
                 multimask,
             )
         except ValueError as exc:
@@ -141,9 +157,12 @@ async def segment_interactive(
 
     prompt = {
         "type": "point" if body.points else "box",
-        "points": [p.model_dump() for p in body.points],
-        "box": body.box,
-        "coord_space": body.coord_space,
+        "points": [
+            {"x": x, "y": y, "label": p.label} for (x, y), p in zip(points_xy, body.points)
+        ],
+        "box": box,
+        "coord_space": coord_space,
+        "input_coord_space": body.coord_space,
         "prior_annotation_id": (
             str(body.prior_annotation_id) if body.prior_annotation_id else None
         ),
@@ -180,7 +199,12 @@ async def _resolve_exemplars(request: Request, body: ConceptSegmentRequest, imag
     fallback_label: str | None = None
     for ref in body.exemplars:
         if ref.box is not None:
-            exemplar_boxes.append(ExemplarBox(box=tuple(ref.box), positive=ref.positive))
+            pixel_box = ref.box
+            if body.coord_space == "image":
+                pixel_box = await asyncio.to_thread(
+                    image_box_to_pixel, ref.box, image.source_uri, bool(image.crs)
+                )
+            exemplar_boxes.append(ExemplarBox(box=tuple(pixel_box), positive=ref.positive))
             continue
         annotation = await request.app.state.repo.get_annotation(ref.annotation_id)
         if annotation is None:
