@@ -9,6 +9,8 @@ correction is saved to PostGIS and later used to fine-tune SAM-3 (LoRA).
 - `README.md`: what works, how to run, how to inspect data.
 - `docs/architecture.md`: how the pieces fit, with file pointers.
 - `docs/open-questions.md`: open questions (CEO labels, cluster) and known gaps.
+- `docs/useful_notes.md`: background from the CEO meeting, training data,
+  validation, superpixels, questions for CEO.
 - `docs/finetune-slurm.md`: training on the SLURM cluster (VPN only).
 - `docs/wishlist.md`: the original stakeholder ask.
 

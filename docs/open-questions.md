@@ -4,7 +4,8 @@
 
 Checked against `openforis/collect-earth-online` `main` as of 2026-10-01
 (schema `src/sql/tables/all.sql`, `src/sql/functions/plots.sql`). No CEO
-GitHub issue or PR mentions segmentation.
+GitHub issue or PR mentions segmentation; CEO tracks its work in Jira,
+not GitHub issues. Background: [useful_notes.md](useful_notes.md).
 
 **What CEO has:**
 

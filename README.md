@@ -69,7 +69,8 @@ services/
                          evaluate → publish  (tests: services/finetune/tests)
 vendor/sam3/             pinned facebookresearch/sam3 checkout (see VENDORED.md)
 docs/                    architecture.md + SVG diagrams, open-questions.md,
-                         finetune-slurm.md, wishlist.md
+                         useful_notes.md, finetune-slurm.md, wishlist.md
+scripts/                 download_sentinel2.py: free Sentinel-2 test images
 data/                    runtime volume, mounted into api/ui/finetune at /data
   images/                source imagery — drop files here and they self-register
   logits/                saved low-res masks, for the click-refinement loop

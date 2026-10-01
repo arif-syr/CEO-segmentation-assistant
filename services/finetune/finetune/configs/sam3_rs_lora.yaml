@@ -177,7 +177,7 @@ scratch:
   gather_pred_via_filesys: false
 
   # LoRA hyperparameters (consumed by trainer.model below; filled per-run
-  # from config/settings.yaml finetune.lora)
+  # from the seg-finetune --lora-r/--lora-alpha/--lora-dropout flags)
   lora:
     r: 16
     alpha: 32
