@@ -96,6 +96,8 @@ export const api = {
       },
     }),
   getAnnotation: (id) => request(`/annotations/${id}`),
+  // gone for good; use updateAnnotation(id, {status: "rejected"}) to keep it as an example
+  deleteAnnotation: (id) => request(`/annotations/${id}`, { method: "DELETE" }),
   recleanAnnotation: (id, cleanup) =>
     request(`/annotations/${id}/clean`, { method: "POST", body: cleanup }),
 

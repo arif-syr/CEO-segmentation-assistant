@@ -117,10 +117,18 @@ docker compose up -d web            # map UI: http://localhost:8081
 
 ### Using the map UI
 Open http://localhost:8081 and press **?** for the full guide. In short:
-pick an image, use **Box** (drag a rectangle around one object) or **Click**,
-adjust the outline (drag the white corners, click an edge to add a corner,
-select a corner and press Delete), type or pick a label, and **Save**. Tick
-the label under "Complete for this image" once every one of them is outlined.
+pick an image, look around with **Pan / select** (click any outline to open
+it), mark one object with **Box** (drag a rectangle around it) or **Click**,
+adjust the outline, type or pick a label, and **Save**. Tick the label under
+"Complete for this image" once every one of them is outlined.
+
+Adjusting: drag the white corners, click an edge to add a corner, select a
+corner and press Delete. Shift+click a second corner and press **Straighten**
+(S) to replace everything between them with a straight line, which also cuts
+off a wrong lobe at its neck. Click inside a hole and press Delete to fill it.
+**Erase** / **Add** cut out or merge in a shape you draw; **Simplify** drops
+nearly-in-line corners. **Discard** / **Reject** keep a wrong outline as a
+training example; **Delete** removes it for good.
 
 ### Upgrading an existing database
 Schema changes are numbered files in `services/storage/migrations/`; the api

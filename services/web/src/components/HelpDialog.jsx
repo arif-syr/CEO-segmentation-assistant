@@ -1,6 +1,6 @@
 // The "?" box: the workflow and every shortcut in one place.
 const SHORTCUTS = [
-  ["1", "Open saved: click a saved outline to edit its shape or label"],
+  ["1", "Pan / select: drag to move around, click an outline to open it"],
   ["2", "Box: drag a rectangle; SAM outlines the object inside"],
   ["3", "Click: click an object; SAM outlines it"],
   ["4", "Draw: draw an outline by hand (double-click to finish)"],
@@ -32,6 +32,8 @@ export default function HelpDialog({ onClose }) {
         <ol className="steps">
           <li><b>Pick an image</b> on the left (upload one, or put files in data/images/ and
             press Rescan).</li>
+          <li><b>Look around</b> with <b>Pan / select</b> (drag to move, scroll to zoom);
+            click any outline to open it.</li>
           <li><b>Mark one object.</b> Use <b>Box</b> (best for small fields or blurry
             imagery), <b>Click</b>, or <b>Draw</b> on the Outline tab.</li>
           <li><b>Adjust the outline.</b> Corners are white dots: drag one to move it, click an
@@ -42,7 +44,8 @@ export default function HelpDialog({ onClose }) {
             corners that are nearly in line. Fill holes and smoothing redo the outline from
             SAM's original. Refine with clicks lets SAM try again.</li>
           <li><b>Label and save.</b> Type or pick a label and press Save (Enter). SAM's
-            original outline is kept next to your version.</li>
+            original outline is kept next to your version. Discard and Reject keep a wrong
+            outline as a training example; Delete removes it for good.</li>
           <li><b>Mark the image complete</b> for a label (left panel) once every one of them
             is outlined. Training only uses complete images.</li>
         </ol>

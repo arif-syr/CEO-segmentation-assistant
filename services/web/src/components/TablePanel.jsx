@@ -8,15 +8,15 @@ function percent(value) {
   return value == null ? "–" : `${Math.round(value * 100)}%`;
 }
 
-export default function TablePanel({ annotations, selectedId, onShow, onUpdate }) {
+export default function TablePanel({ annotations, selectedId, onShow, onUpdate, onDelete }) {
   const [status, setStatus] = useState("all");
   const rows = (annotations?.features ?? []).filter(
     (f) => status === "all" || f.properties.status === status
   );
   return (
     <section>
-      <p className="explain">Every outline on this image. Click a row to open it; set its
-        training split or reject it here.</p>
+      <p className="explain">Every outline on this image. Click a row to open it on the
+        map. ✕ rejects it (kept as a training example), 🗑 deletes it for good.</p>
       <div className="row between">
         <h2>Outlines ({rows.length})</h2>
         <select value={status} onChange={(e) => setStatus(e.target.value)}>
@@ -42,10 +42,14 @@ export default function TablePanel({ annotations, selectedId, onShow, onUpdate }
                 </select>
               </td>
               <td onClick={(e) => e.stopPropagation()}>
-                {f.properties.status !== "rejected" && (
-                  <button className="danger small-button"
-                          onClick={() => onUpdate(f.id, { status: "rejected" })}>✕</button>
-                )}
+                <div className="row tight nowrap">
+                  {f.properties.status !== "rejected" && (
+                    <button className="small-button" title="Reject (keep as a training example)"
+                            onClick={() => onUpdate(f.id, { status: "rejected" })}>✕</button>
+                  )}
+                  <button className="danger small-button" title="Delete for good"
+                          onClick={() => onDelete(f.id)}>🗑</button>
+                </div>
               </td>
             </tr>
           ))}

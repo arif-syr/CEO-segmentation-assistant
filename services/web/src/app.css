@@ -106,3 +106,4 @@ section + section { border-top: 1px solid var(--line); padding-top: 12px; }
 .steps { padding-left: 20px; line-height: 1.5; }
 .steps li { margin-bottom: 6px; }
 .grow-left { flex: 1; align-self: center; }
+.nowrap { flex-wrap: nowrap; }

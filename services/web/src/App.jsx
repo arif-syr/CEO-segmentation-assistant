@@ -22,7 +22,7 @@ import SuggestionsPanel from "./components/SuggestionsPanel.jsx";
 import SweepPanel from "./components/SweepPanel.jsx";
 import TablePanel from "./components/TablePanel.jsx";
 
-const MODE_KEYS = { 1: "select", 2: "box", 3: "click", 4: "draw", 5: "area" };
+const MODE_KEYS = { 1: "pan", 2: "box", 3: "click", 4: "draw", 5: "area" };
 const TABS = {
   outline: ["Outline", "Outline one object at a time"],
   suggestions: ["Suggestions", "Find similar objects and review them one by one"],
@@ -70,7 +70,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [help, setHelp] = useState(false);
 
-  const [mode, setMode] = useState("box");
+  const [mode, setMode] = useState("pan");
   const [label, setLabel] = useState("field");
   const [draft, setDraft] = useState(null);
   const [draftInfo, setDraftInfo] = useState(null);
@@ -379,8 +379,19 @@ export default function App() {
     await refresh();
   }, [draft, run, closeDraft, refresh]);
 
+  const deleteOutline = useCallback(async (id) => {
+    if (!window.confirm("Delete this outline for good? (Reject keeps it as a training example instead.)")) return false;
+    const done = await run("Deleting…", async () => (await api.deleteAnnotation(id), true));
+    await refresh();
+    return Boolean(done);
+  }, [run, refresh]);
+
+  const deleteDraft = useCallback(async () => {
+    if (draft && await deleteOutline(draft.annotationId)) closeDraft();
+  }, [draft, deleteOutline, closeDraft]);
+
   const removeOutline = useCallback(async () => {
-    if (!draft || !window.confirm("Remove this outline? It is kept as a rejected example.")) return;
+    if (!draft || !window.confirm("Reject this outline? It is kept as a rejected example for training.")) return;
     await run("Removing…", () => api.updateAnnotation(draft.annotationId, { status: "rejected" }));
     closeDraft();
     await refresh();
@@ -501,7 +512,7 @@ export default function App() {
     const created = await run("Saving area…", () =>
       api.createArea({ imageId, label: label.trim(), geometry })
     );
-    setMode("box");
+    setMode("pan");
     await refresh();
     if (created) setMessage(`Area saved. Outline every “${label}” inside it, then submit it.`);
   }, [run, imageId, label, refresh]);
@@ -706,7 +717,7 @@ export default function App() {
                 onFillHoles={(fill) => reclean({ ...draft.cleanup, fill_holes: fill })}
                 onSmoothing={(smoothing) => reclean({ ...draft.cleanup, smoothing })}
                 onUndo={() => setDraft(undo(draft))} onDeleteCorner={deleteCorner}
-                onSave={save} onCancel={cancel} onRemove={removeOutline}
+                onSave={save} onCancel={cancel} onRemove={removeOutline} onDelete={deleteDraft}
                 removingCount={removing.length} onStraighten={straightenSelection}
                 onFlip={() => setDraft((d) => d && { ...d, flipSide: !d.flipSide })}
                 onSimplify={simplifyDraft} onRemoveHole={removeSelectedHole}
@@ -731,7 +742,7 @@ export default function App() {
             )}
             {tab === "areas" && (
               <AreasPanel label={label} mode={mode}
-                          onDrawMode={() => chooseMode(mode === "area" ? "box" : "area")}
+                          onDrawMode={() => chooseMode(mode === "area" ? "pan" : "area")}
                           areas={areas} waiting={waiting} imageNames={imageNames}
                           onZoom={zoomArea} onAction={actOnArea} />
             )}
@@ -741,7 +752,10 @@ export default function App() {
                             const status = annotations?.features.find((f) => f.id === id)?.properties.status;
                             openOutline(id, status === "proposed" ? "suggestion" : "saved");
                           }}
-                          onUpdate={updateOutline} />
+                          onUpdate={updateOutline}
+                          onDelete={(id) => deleteOutline(id).then((done) => {
+                            if (done && draft?.annotationId === id) closeDraft();
+                          })} />
             )}
           </>
         )}

@@ -3,10 +3,10 @@
 import { cornerCount, holeCount } from "../draft.js";
 
 const TOOLS = [
+  ["pan", "Pan / select", "1", "Drag to move around. Click an outline to open it and change its shape or label."],
   ["box", "Box", "2", "Drag a rectangle around one object. SAM only looks inside it."],
   ["click", "Click", "3", "Click one object. Works best on sharp imagery."],
   ["draw", "Draw", "4", "Draw the outline yourself. Double-click to finish."],
-  ["select", "Open saved", "1", "Click a saved outline to change its shape or label."],
 ];
 
 function percent(value) {
@@ -17,7 +17,7 @@ export default function OutlinePanel({
   mode, onMode, modelReady,
   draft, draftInfo, draftTool, onDraftTool,
   label, onLabel, labels,
-  onFillHoles, onSmoothing, onUndo, onDeleteCorner, onSave, onCancel, onRemove,
+  onFillHoles, onSmoothing, onUndo, onDeleteCorner, onSave, onCancel, onRemove, onDelete,
   removingCount, onStraighten, onFlip, onSimplify, onRemoveHole,
 }) {
   if (!draft) {
@@ -156,12 +156,23 @@ export default function OutlinePanel({
         <button className="primary" onClick={onSave} disabled={!label.trim()} title="Enter">
           Save as “{label || "…"}”
         </button>
-        <button onClick={onCancel} title="Esc">{draft.kind === "saved" ? "Close" : "Cancel"}</button>
-        {draft.kind === "saved" && (
-          <button className="danger" onClick={onRemove} title="Mark this outline rejected">
-            Remove
+        <button onClick={onCancel}
+                title={draft.kind === "model"
+                  ? "Close without saving; kept as a rejected example for training (Esc)"
+                  : "Close without saving changes (Esc)"}>
+          {draft.kind === "model" ? "Discard" : "Close"}
+        </button>
+      </div>
+      <div className="row">
+        {draft.kind !== "model" && (
+          <button onClick={onRemove}
+                  title="Mark it wrong but keep it as a rejected example for training">
+            Reject (keep as example)
           </button>
         )}
+        <button className="danger" onClick={onDelete} title="Delete this outline for good">
+          Delete
+        </button>
       </div>
     </section>
   );

@@ -5,7 +5,7 @@
 // converted with frame.toMap; the draft is already in map coordinates.
 //
 // Tools (`mode`, used while no draft is open):
-//   select  click a saved outline or suggestion to open it for editing
+//   pan     drag to move the map; click a saved outline or suggestion to open it
 //   box     drag a rectangle; SAM outlines the object inside it
 //   click   click an object; SAM outlines it
 //   draw    draw an outline by hand (double-click to finish)
@@ -63,7 +63,7 @@ export default function MapView({
   draft = null,
   draftTool = "corners",
   highlight = {},
-  mode = "select",
+  mode = "pan",
   selectedSuggestionId = null,
   focus = null,
   onPick,
@@ -124,7 +124,7 @@ export default function MapView({
       }
       if (mode === "click") {
         onPoint?.(event.coordinate, { exclude });
-      } else if (mode === "select") {
+      } else if (mode === "pan") {
         const hit = map.forEachFeatureAtPixel(event.pixel, (f, layer) => ({ f, layer }), {
           layerFilter: (l) => l === layers.current.saved || l === layers.current.suggestions,
           hitTolerance: 3,
