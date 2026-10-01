@@ -22,7 +22,8 @@ similar" all work against real imagery, with every proposal persisted to PostGIS
 | Text and exemplar `/segment/concept` | `SlurmBackend` against the real cluster ([docs/finetune-slurm.md](docs/finetune-slurm.md)) |
 | Full-scene tiled sweeps on GeoTIFF | CEO label import ([open-questions §A](docs/open-questions.md)) |
 | `PostgresRepository` against live PostGIS, incl. migrations 002-004 | Saving tiled-sweep results as annotations (unit-tested only) |
-| Through the map UI's server (port 8081): image display, clicks in map coordinates, `/annotations/geojson`, labeled areas | The map UI used by a person in a browser |
+| Through the map UI's server (port 8081): image display, clicks in map coordinates, `/annotations/geojson`, labeled areas | |
+| Box prompts on Sentinel-2 (93 → 17 corners after cleaning), re-cleaning, complete-per-label, label rename (migration 005) | |
 
 Fine-tuning code is complete and unit-tested (dataset export runs end-to-end on
 fixtures), but no checkpoint has been trained yet — there isn't enough accepted
@@ -113,6 +114,13 @@ docker compose up -d api            # first start downloads gated weights (kept 
 curl localhost:8000/healthz         # {"status":"loading"} → {"status":"ready"}
 docker compose up -d web            # map UI: http://localhost:8081
 ```
+
+### Using the map UI
+Open http://localhost:8081 and press **?** for the full guide. In short:
+pick an image, use **Box** (drag a rectangle around one object) or **Click**,
+adjust the outline (drag the white corners, click an edge to add a corner,
+select a corner and press Delete), type or pick a label, and **Save**. Tick
+the label under "Complete for this image" once every one of them is outlined.
 
 ### Upgrading an existing database
 Schema changes are numbered files in `services/storage/migrations/`; the api

@@ -225,6 +225,12 @@ layer and does not say who made it.
 5. Save: the outline becomes the merged "in" pieces, lightly smoothed, and
    is saved as a human correction recording that superpixel editing was used.
 
+A variant needs no clicking: **snap SAM's outline to superpixels** by keeping
+the pieces mostly inside SAM's outline, so the edge follows real edges in the
+image instead of pixel steps. Feeding superpixels *into* SAM is not useful:
+SAM only takes points, boxes and its own rough-mask format, and a box prompt
+already limits where it looks.
+
 One outline at a time, to avoid the lag Karen saw. About a week of work once
 the map UI exists.
 

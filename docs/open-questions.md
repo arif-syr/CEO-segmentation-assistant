@@ -53,9 +53,10 @@ walltime limit, whether compute nodes have internet, and a shared path for
 
 ## Known gaps
 
-- **Clicks downsample large images.** `/segment/interactive` loads the whole
-  image into SAM-3, which resizes it to about 1024 px. Large GeoTIFFs need
-  the click's surrounding tile cropped at full resolution.
+- **Plain clicks downsample large images.** A click without a box loads the
+  whole image into SAM-3, which resizes it to about 1024 px. Box prompts
+  avoid this (SAM sees a full-resolution cut-out); clicks could get the same
+  treatment with an automatic window around the click.
 - **Tiled sweeps have no scores.** samgeo's tiled output is a raster of
   instance ids, so swept annotations have `score = NULL`.
 - **Training export ignores labeled areas and shrinks scenes.** It exports

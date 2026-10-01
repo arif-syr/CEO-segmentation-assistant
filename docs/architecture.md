@@ -46,15 +46,16 @@ Why this shape? Two rules from the build spec drove it:
 
 ## 3. How one click becomes a polygon (follow a request through)
 
-This is the most important flow to understand. The user clicks a field in the
-UI:
+This is the most important flow to understand. The user drags a box around
+a field (or clicks it) in the map UI:
 
-1. **Map UI** (`services/web/src/App.jsx`, `handleMapClick`) takes the map
-   coordinate the user clicked, which is in the image's own CRS, and sends it
-   to the API (the API converts it to a pixel):
-   `POST /segment/interactive {"image_id": …, "coord_space": "image", "points": [{"x": 500812, "y": 4649640, "label": 1}]}`.
+1. **Map UI** (`services/web/src/App.jsx`, `onBox` / `onPoint`) sends the box
+   or click in the image's own CRS (the API converts it to pixels):
+   `POST /segment/interactive {"image_id": …, "coord_space": "image", "box": [xmin, ymin, xmax, ymax]}`
+   or `"points": [{"x": 500812, "y": 4649640, "label": 1}]`.
    (`label: 1` means "this point is *on* the thing I want"; `0` would mean
-   "this point is background — avoid it".)
+   "this point is background — avoid it".) With a box, the API cuts out the
+   box plus a margin at full resolution and SAM only sees that cut-out.
 2. **API route** (`services/api/app/routes/segment.py`) looks the image up in
    the database, checks the request makes sense (for example: you may not use
    longitude/latitude coordinates on an image that has no georeferencing),
@@ -69,15 +70,19 @@ UI:
    `mask_to_geojson`). If the image is a GeoTIFF, the polygon's coordinates
    are converted to real-world map coordinates using the georeferencing
    stored in the file. If it's a plain PNG, they stay as pixel numbers, and
-   the response says so honestly.
+   the response says so honestly. With a box, the polygon is clipped to it.
+   The polygon is then **cleaned** (`services/api/app/outline.py`): pixel
+   stair-steps straightened, specks and pinholes removed, holes kept unless
+   asked to fill them. The raw polygon is kept as `original_geometry`.
 5. The API **saves everything** as a row in the `annotations` table —
    polygon, label, score, the exact prompt used, and a file path to the
    saved logits — with `status='proposed'` and `source='model'`. Saving
    happens *before* the human decides anything; even proposals are data.
 6. The response goes back: an `annotation_id` plus a GeoJSON polygon. The UI
-   reloads the image's outlines (`GET /annotations/geojson`) and draws them on
-   the map (`services/web/src/components/MapView.jsx`), where the user can
-   drag the new outline's corners to fix it.
+   opens it as the **draft** (`services/web/src/draft.js`): corners are drawn
+   as handles the user can drag, add or delete, with undo. Saving sends the
+   label and, if edited, the new shape (`PUT /annotations/{id}`); the API
+   keeps the model's original next to it.
 
 ### The correction step (why logits are saved)
 
@@ -248,13 +253,16 @@ database): all API routes with the model replaced by `MockBackend` and the
 database by `InMemoryRepository` (`services/api/tests/api_test_support.py`);
 mask-to-polygon and CRS math; the full COCO export; training command and
 config generation for both backends, with ssh scripted for SLURM; the map
-UI's coordinate handling, click sessions and review queue (`npm test` in
+UI's coordinate handling, draft editing (corners, undo), layer visibility and suggestion queue (`npm test` in
 `services/web`).
 
 Also run live (2026-10-01), through the map UI's nginx: image display copies
 with partial downloads, clicks sent in the image's own CRS,
 `/annotations/geojson`, labeled areas and the submit rule, and schema
-migrations 002-004 on an existing database.
+migrations 002-005 on an existing database. Box prompts on a Sentinel-2
+scene (full-resolution cut-out, outline clipped to the box and cleaned from
+93 to 17 corners), re-cleaning with fill holes and smoothing, the
+complete-per-label rule, and label renaming.
 
 **Only unit-tested so far:** saving tiled-sweep results as annotations, the
 map UI in a browser, a training run, adapter extraction, held-out
