@@ -1,5 +1,5 @@
 # Build context is the repo root (see docker-compose.yml) so the vendored
-# sam3 checkout is available. NOT built in the authoring session; the [train]
+# sam3 checkout is available. Not yet built; the [train]
 # stack is multi-GB and training is only ever triggered explicitly via
 #   docker compose --profile finetune run finetune <subcommand>
 #

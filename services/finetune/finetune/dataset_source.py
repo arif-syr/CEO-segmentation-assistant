@@ -1,4 +1,4 @@
-"""DatasetSource — the pluggable ingestion seam (to-be-decided.md §A).
+"""DatasetSource — the pluggable ingestion seam (docs/open-questions.md §A).
 
 The internal canonical format (COCO-style train/valid/test folders, written
 by coco_export.py) never changes; what varies is where labeled polygons come
@@ -10,10 +10,10 @@ from. Implemented now:
 * StaticDatasetSource — records handed over in memory; used by the tests and
   usable for one-off manual uploads.
 
-A CEO adapter is deliberately NOT stubbed here: whether CEO projects contain
-real digitized boundary polygons (vs. generated plot circles) is an open
-question — see to-be-decided.md §A. When answered, `CEOPostgresAdapter`
-implements this same interface and nothing downstream changes.
+A CEO adapter is not written yet: CEO stores drawn sample polygons and their
+answers, but the label mapping and imagery access are still open — see
+docs/open-questions.md §A. A CEO adapter implements this same interface and
+nothing downstream changes.
 """
 
 from __future__ import annotations

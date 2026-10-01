@@ -2,7 +2,7 @@
 
 `Backend` is a real interface only because the model-swap ask is explicit in
 the stakeholder wishlist and it costs nothing; the sole implementation is
-`SamGeoBackend`. Per BUILD_PROMPT.md, do not add stub Sam2/GroundingDino
+`SamGeoBackend`. Do not add stub Sam2/GroundingDino
 classes until one is actually being built.
 """
 

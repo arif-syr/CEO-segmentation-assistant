@@ -15,11 +15,8 @@ nn.Linear attributes named `q_proj/k_proj/v_proj/out_proj`
 `cross_attn_out_proj`, `image_cross_attn_v_proj`, ... (sam3/model/decoder.py
 TransformerDecoderLayer). A regex over full module paths catches both shapes.
 
-┌──────────────────────────────────────────────────────────────────────────┐
-│ NOT executed in the authoring session (hard constraint: no model         │
-│ downloads, no GPU). First real run: `seg-finetune train` on a GPU box    │
-│ with HF_TOKEN set — see the top-level README.                            │
-└──────────────────────────────────────────────────────────────────────────┘
+Not yet run for real. First real run: `seg-finetune train` on a GPU with
+HF_TOKEN set (see README).
 """
 
 from __future__ import annotations

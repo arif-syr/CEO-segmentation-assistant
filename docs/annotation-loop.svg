@@ -59,8 +59,8 @@
   <rect class="step" x="30" y="230" width="200" height="90"/>
   <text class="num" x="45" y="258">6</text>
   <text class="title" x="130" y="258" text-anchor="middle">Many proposals</text>
-  <text class="sub" x="130" y="278" text-anchor="middle">review each one:</text>
-  <text class="sub" x="130" y="294" text-anchor="middle">accept / correct / reject</text>
+  <text class="sub" x="130" y="278" text-anchor="middle">UI: accept all or clear;</text>
+  <text class="sub" x="130" y="294" text-anchor="middle">one-by-one review planned</text>
 
   <!-- DB -->
   <rect class="db" x="280" y="410" width="400" height="110"/>

@@ -167,10 +167,10 @@ Everything is a subcommand of `seg-finetune` (`services/finetune/finetune/cli.py
    - **Pluggable compute** (`TrainingBackend`): `LocalBackend` runs training
      as a subprocess on this machine and tracks it with files on disk (a
      `job.json`, a log, an exit-code file) so you can ask about it later
-     from a different process. `SlurmBackend` (for a remote cluster) is a
-     stub: the exact ssh command it would run is already built and tested,
-     but submission raises an error until the open questions in
-     `to-be-decided.md` §B (which cluster? which partition?) are answered.
+     from a different process. `SlurmBackend` copies the dataset to a
+     remote cluster over ssh, submits through the trainer's own SLURM
+     support, and copies results back when you poll
+     ([finetune-slurm.md](finetune-slurm.md)).
 3. **status** — is it still running? Plus the latest loss numbers, read from
    the TensorBoard files the trainer already writes (`tb_metrics.py` — we
    read their format rather than inventing our own progress logging).
@@ -207,32 +207,23 @@ everywhere:
 We never invent georeferencing. A wrong "where" is worse than an honest
 "don't know."
 
-## 7. What is actually tested, and what is written but never run
+## 7. What has been run, and what is only tested
 
-This code was written under a strict rule: **no model downloads, no GPU use,
-no network calls to model services.** So the codebase splits cleanly in two:
+**Run for real** in the api container with a GPU and HF_TOKEN: weight
+loading, interactive clicks with the logits refinement loop, text and
+exemplar concept search, full-scene tiled sweeps, and `PostgresRepository`
+against live PostGIS.
 
-**Tested for real (87 automated tests, run with `pytest`):**
-- All API routes, request checking, persistence, and the async job
-  lifecycle — with the model swapped for a scripted fake (`MockBackend`) and
-  the database swapped for an in-memory fake (`InMemoryRepository`), both in
-  `services/api/tests/api_test_support.py`.
-- Mask→polygon conversion and CRS↔pixel math, with hand-checkable numbers.
-- The whole COCO export, end to end, from fixture rows to files on disk.
-- Training-command construction for both backends (the exact argv, never
-  executed), config generation, split assignment.
-- The UI's HTTP client (against a fake transport), image rendering, overlay
-  drawing, and that the Gradio page builds.
+**Automated tests** (`pytest services`, no GPU, network, weights or
+database): all API routes with the model replaced by `MockBackend` and the
+database by `InMemoryRepository` (`services/api/tests/api_test_support.py`);
+mask-to-polygon and CRS math; the full COCO export; training command and
+config generation for both backends, with ssh scripted for SLURM; the UI's
+HTTP client, rendering and overlays.
 
-**Written, reviewed against source, but never executed (needs GPU/token):**
-- `SamGeoBackend` — every real SAM-3 call.
-- The training run itself, adapter extraction, evaluation, publishing.
-- `PostgresRepository` against a live database (the SQL is real; the first
-  `docker compose up` exercises it).
-
-Every unexecuted path is marked with a "NOT executed in the authoring
-session" note in its docstring, and the README lists the exact order to run
-things for the first time and what each step needs.
+**Only unit-tested so far:** saving tiled-sweep results as annotations and
+`/annotations/geojson`, a training run, adapter extraction, held-out
+evaluation, HF Hub publishing, and `SlurmBackend` against a real cluster.
 
 ## 8. Design decisions worth knowing (and why)
 
@@ -261,24 +252,9 @@ things for the first time and what each step needs.
   human reviews them. Rejected ones keep `status='rejected'` instead of
   being deleted — future training may want negative examples.
 
-## 9. Known gaps and what would come next
+## 9. Known gaps
 
-1. **Nothing model-touching has run yet.** First `docker compose up
-   storage api ui` with a GPU + HF_TOKEN is the moment of truth for the
-   samgeo/sam3 integration (APIs were verified by reading the installed
-   sources, not by execution).
-2. **Exemplar path is source-verified but unexecuted** — same category: the
-   processor call sequence was read from Meta's code, not run.
-3. **SLURM training** is stubbed pending answers about the cluster
-   (`to-be-decided.md` §B).
-4. **CEO label import** (`CEOPostgresAdapter`) is deliberately not written
-   until someone confirms CEO projects contain real polygon labels
-   (`to-be-decided.md` §A).
-5. **Training-progress plots in the UI** — the metrics reader exists and
-   `seg-finetune status` uses it; a small API endpoint + UI chart would be
-   the natural next increment.
-6. **The checkpoint filename** the trainer writes should be confirmed on the
-   first real run (the README assumes `checkpoints/checkpoint.pt`).
+See [open-questions.md](open-questions.md).
 
 ## 10. Glossary
 

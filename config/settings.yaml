@@ -29,15 +29,6 @@ concept:
   # /segment/concept score floor; instances below this are not persisted.
   min_score: 0.0
 
-finetune:
-  # Which TrainingBackend submit() uses: "local" now; "slurm" once
-  # to-be-decided.md §B is answered and SLURM_* env vars are set.
-  backend: local
-  # Train/val/test fractions used when assigning previously-unassigned
-  # annotations at export time (written back to the DB so splits are stable).
-  split_fractions: [0.7, 0.15, 0.15]
-  # LoRA hyperparameters (see services/finetune/finetune/lora.py)
-  lora:
-    r: 16
-    alpha: 32
-    dropout: 0.05
+# Fine-tune options (backend local/slurm, split fractions, LoRA r/alpha/dropout)
+# are seg-finetune CLI flags, not settings here. See README and
+# docs/finetune-slurm.md.

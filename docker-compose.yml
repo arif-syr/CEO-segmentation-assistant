@@ -1,6 +1,4 @@
-# NOTE: nothing here has been brought up in the authoring session — validate
-# with `docker compose config`, then `docker compose up storage api ui` once
-# you have HF_TOKEN and a GPU (see README.md "Running it for real").
+# Needs HF_TOKEN and a GPU for the api (see README.md).
 
 services:
   storage:

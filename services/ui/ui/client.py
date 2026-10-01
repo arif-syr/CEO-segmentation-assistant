@@ -1,7 +1,7 @@
 """Thin HTTP client for the segmentation API.
 
 The UI never touches the database or the model directly — everything goes
-through these endpoints (BUILD_PROMPT.md §4c). Kept gradio-free so it can be
+through these endpoints. Kept gradio-free so it can be
 tested with httpx.MockTransport and reused by any other client.
 """
 

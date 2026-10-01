@@ -6,11 +6,7 @@ HF_ADAPTER_REPO, tagged `run-<run_id>`, and writes the resulting
 that checkpoint by setting model.adapter_ref in config/settings.yaml —
 checkpoint selection is a config value, not a code change.
 
-┌──────────────────────────────────────────────────────────────────────────┐
-│ NOT executed in the authoring session (hard constraint: no HF Hub        │
-│ network calls). First real run: `seg-finetune publish` with HF_TOKEN and │
-│ HF_ADAPTER_REPO set — see README.                                        │
-└──────────────────────────────────────────────────────────────────────────┘
+Not yet run for real. Needs HF_TOKEN and HF_ADAPTER_REPO (see README).
 """
 
 from __future__ import annotations

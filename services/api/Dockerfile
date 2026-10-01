@@ -2,7 +2,7 @@
 # also install services/finetune — the api imports finetune.lora only when a
 # fine-tuned adapter_ref is configured in config/settings.yaml.
 #
-# NOT built in the authoring session. First real build pulls the full ML
+# First build pulls the full ML
 # stack (torch, sam3, segment-geospatial) — expect a large image and a long
 # first build. GPU access comes from the NVIDIA container toolkit via the
 # `deploy.resources` block in docker-compose.yml.

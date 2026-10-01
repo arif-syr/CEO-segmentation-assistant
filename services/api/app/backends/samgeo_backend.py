@@ -8,9 +8,10 @@ Built against signatures verified in the samgeo checkout (samgeo3.py):
   generate_masks_tiled(source, prompt, output, tile_size, overlap, ...)
   raster_to_vector(raster, vector)
 
-NOT executed anywhere in the test suite — tests inject a mock Backend. This
-class is first exercised when the api container runs with a GPU and HF_TOKEN
-(gated facebook/sam3 weights download on first load()).
+Tests inject a mock Backend, so this class only runs in the api container
+with a GPU and HF_TOKEN (gated facebook/sam3 weights download on first
+load()). Interactive, concept (text and exemplar) and tiled paths have all
+been run there.
 """
 
 from __future__ import annotations
@@ -218,8 +219,6 @@ class SamGeoBackend(Backend):
         appends it to the prompt state, and re-runs inference. Without a text
         prompt the processor substitutes the literal prompt "visual" itself.
 
-        Written against the read source; like all model paths, NOT executed
-        in the authoring session.
         """
         if getattr(sam, "backend", "meta") != "meta":
             raise NotImplementedError(

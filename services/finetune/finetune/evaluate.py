@@ -1,6 +1,6 @@
 """Held-out evaluation: base SAM-3 vs LoRA-adapted, on the exported `test` split.
 
-BUILD_PROMPT.md §4d.6: a fine-tuned checkpoint is never called "better"
+A fine-tuned checkpoint is never called "better"
 without this comparison — it is a required step of the training job's output
 (the CLI runs it before publish and stores the result in
 training_runs.metrics), not an optional afterthought.
@@ -10,10 +10,7 @@ category name (text prompt, PCS head), greedily match predicted instance
 masks to ground-truth masks by IoU, and report mean matched IoU + recall at
 IoU>=0.5. Simple, deterministic, and directly comparable across checkpoints.
 
-┌──────────────────────────────────────────────────────────────────────────┐
-│ NOT executed in the authoring session (needs GPU + gated weights).       │
-│ Runs as part of `seg-finetune evaluate` / `seg-finetune train` — README. │
-└──────────────────────────────────────────────────────────────────────────┘
+Not yet run for real (needs GPU + gated weights).
 """
 
 from __future__ import annotations

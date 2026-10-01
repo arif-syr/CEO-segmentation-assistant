@@ -1,4 +1,4 @@
-"""Gradio UI — the human end of the data flywheel (BUILD_PROMPT.md §4c).
+"""Gradio UI — the human end of the data flywheel.
 
 Workflow it exposes, matching the spec end-to-end:
   register/select an image → click points (fg/bg) → see the polygon → refine

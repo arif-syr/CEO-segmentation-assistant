@@ -6,9 +6,8 @@ accepted or corrected mask is persisted as structured training data that later
 fine-tunes SAM-3 itself (LoRA adapters on a frozen backbone). The
 correction-and-persist loop is the point of the project, not a nice-to-have.
 
-Built from the spec in `SAM-chatbot/BUILD_PROMPT.md`; open questions live in
-`SAM-chatbot/to-be-decided.md` (CEO data format → `DatasetSource` seam;
-remote training cluster → `TrainingBackend` seam).
+Open questions and known gaps: [docs/open-questions.md](docs/open-questions.md).
+Stakeholder ask: [docs/wishlist.md](docs/wishlist.md).
 
 ## What works today
 
@@ -20,9 +19,9 @@ similar" all work against real imagery, with every proposal persisted to PostGIS
 |---|---|
 | SAM-3 weight load; `/healthz` ready contract | A training run (`seg-finetune train`) |
 | Interactive point prompts + logits refinement loop | Adapter extraction, held-out eval, HF Hub publish |
-| Text and exemplar `/segment/concept` | `SlurmBackend` (stub — see `to-be-decided.md` §B) |
-| Full-scene tiled sweeps on GeoTIFF | CEO label import (`to-be-decided.md` §A) |
-| `PostgresRepository` against live PostGIS | |
+| Text and exemplar `/segment/concept` | `SlurmBackend` against the real cluster ([docs/finetune-slurm.md](docs/finetune-slurm.md)) |
+| Full-scene tiled sweeps on GeoTIFF | CEO label import ([open-questions §A](docs/open-questions.md)) |
+| `PostgresRepository` against live PostGIS | Saving tiled-sweep results as annotations, `/annotations/geojson` (unit-tested only) |
 
 Fine-tuning code is complete and unit-tested (dataset export runs end-to-end on
 fixtures), but no checkpoint has been trained yet — there isn't enough accepted
@@ -61,14 +60,16 @@ config/settings.yaml     tunables: model/checkpoint choice, tile size, LoRA hpar
 .env.example             secrets: DB password/DSN, HF_TOKEN, SLURM_* (copy to .env)
 services/
   api/                   FastAPI: /healthz, /images, /segment/{interactive,concept,tiled},
-                         /segment/jobs/{id}, /annotations  (tests: services/api/tests)
+                         /segment/jobs/{id}, /annotations, /annotations/geojson
+                         (tests: services/api/tests)
   storage/init/          PostGIS schema (images, annotations, training_runs, jobs)
   ui/                    Gradio app on port 7860 — click/refine/accept/find-similar,
                          tiled jobs, annotation browser. HTTP-only client of the api.
   finetune/              seg-finetune CLI: export → train → status → extract →
                          evaluate → publish  (tests: services/finetune/tests)
 vendor/sam3/             pinned facebookresearch/sam3 checkout (see VENDORED.md)
-docs/                    architecture.md (plain-English report) + SVG diagrams
+docs/                    architecture.md + SVG diagrams, open-questions.md,
+                         finetune-slurm.md, wishlist.md
 data/                    runtime volume, mounted into api/ui/finetune at /data
   images/                source imagery — drop files here and they self-register
   logits/                saved low-res masks, for the click-refinement loop
@@ -82,8 +83,8 @@ page load or "Rescan image folder" — no path typing, no manual registration.
 
 ```bash
 uv venv .venv --python 3.12
-uv pip install -e services/api -e services/finetune pytest httpx
-.venv/bin/python -m pytest services/api/tests services/finetune/tests
+uv pip install -e services/api -e services/finetune -e services/ui pytest httpx
+.venv/bin/python -m pytest services
 ```
 
 ## Running it for real — order, credentials, hardware
@@ -102,9 +103,6 @@ docker compose up -d api            # first start downloads gated weights; watch
 curl localhost:8000/healthz         # {"status":"loading"} → {"status":"ready"}
 docker compose up -d ui             # then open http://localhost:7860
 ```
-First real exercise of `PostgresRepository` and `SamGeoBackend` happens here —
-if samgeo/sam3 have drifted from the pinned signatures (`SamGeo3`,
-`predict_inst`, `generate_masks_tiled`), this is where it shows.
 
 ### 2. Use the loop
 ```bash
@@ -115,11 +113,19 @@ curl -X POST localhost:8000/segment/interactive -d '{"image_id":"…","points":[
 # accept/correct → this is what builds the training set
 curl -X PUT localhost:8000/annotations/{id} -d '{"status":"accepted","label":"field"}' …
 ```
-`/segment/concept` takes text and/or visual exemplars — an accepted
+`/segment/concept` takes text and/or visual exemplars: an accepted
 annotation's id or a raw pixel box, positive or negative. Exemplar prompting
 goes through `Sam3Processor.add_geometric_prompt` in the vendored repo
-(samgeo's own wrapper is text-only; confirmed by source reading, unexecuted
-like all model paths). Requires the `meta` samgeo backend (the default).
+(samgeo's own wrapper is text-only). Requires the `meta` samgeo backend (the
+default).
+
+`/segment/tiled` saves every polygon from a finished sweep as a `proposed`
+annotation tagged with the job id. `DELETE /segment/jobs/{id}/annotations`
+discards a sweep's unreviewed proposals.
+
+`GET /annotations/geojson?image_id=…` returns one image's annotations as a
+GeoJSON FeatureCollection in WGS84 lon/lat (for web maps), or in the image's
+own CRS with `crs=image`. Each feature's `id` is its `annotation_id`.
 
 ### 3. Fine-tune (GPU box; DB reachable; HF_TOKEN)
 ```bash
@@ -143,9 +149,8 @@ in `config/settings.yaml` and restarting the api — checkpoint selection is
 config, not code. Do **not** serve an adapter whose `evaluate` output says
 `adapter_improves_mean_iou: false`.
 
-`--backend slurm` is a stub until `to-be-decided.md` §B is answered
-(`SlurmBackend.build_remote_command()` already produces the correct
-`ssh … train.py --use-cluster 1` invocation; `submit()` raises).
+To train on the SLURM cluster instead (VPN required), see
+[docs/finetune-slurm.md](docs/finetune-slurm.md).
 
 ## Design notes worth knowing
 
