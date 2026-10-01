@@ -53,16 +53,14 @@ walltime limit, whether compute nodes have internet, and a shared path for
 
 ## Known gaps
 
-- **No per-proposal review in the UI.** "Find similar" offers only "Accept
-  all suggestions" and "Clear". Tiled-sweep proposals can only be reviewed
-  row by row in the Annotations tab.
 - **Clicks downsample large images.** `/segment/interactive` loads the whole
   image into SAM-3, which resizes it to about 1024 px. Large GeoTIFFs need
   the click's surrounding tile cropped at full resolution.
 - **Tiled sweeps have no scores.** samgeo's tiled output is a raster of
   instance ids, so swept annotations have `score = NULL`.
-- **The tiled endpoint accepts PNGs.** Only the UI blocks them; the API
-  should return a 422.
+- **Training export ignores labeled areas and shrinks scenes.** It exports
+  every accepted outline with its whole image, which training resizes to
+  about 1000 px. It should export only approved areas, cut into tiles.
 - **No training run yet.** There isn't enough accepted data for a meaningful
   first run. `LocalBackend`, `extract`, `evaluate` and `publish` have only
   been unit-tested.

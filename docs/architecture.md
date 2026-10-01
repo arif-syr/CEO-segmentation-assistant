@@ -30,7 +30,6 @@ There are four runnable pieces plus two supporting folders:
 |---|---|---|---|
 | **API** | `services/api` | A web server (FastAPI). The brain. Loads SAM-3, answers segmentation requests, and is the only thing allowed to write to the database. | Always (docker compose) |
 | **Map UI** | `services/web` | A web page (React + OpenLayers) showing the image on a zoomable map, with outlines on top. Talks to the API over HTTP only, through nginx at `/api`. | Always (docker compose) |
-| **UI (old)** | `services/ui` | A web page (Gradio) where the human clicks on images and reviews results. It only talks to the API over HTTP — it has no direct access to the model or database. | Always (docker compose) |
 | **Database** | `services/storage` | Postgres with the PostGIS extension (adds geometry types, so a polygon is a first-class database value). Holds all images metadata, annotations, jobs, and training-run records. | Always (docker compose) |
 | **Fine-tune CLI** | `services/finetune` | A command-line tool (`seg-finetune`) with one subcommand per training stage. Not a server — you run a command, it does one job, it exits. | Only when you run it |
 | **Vendored model code** | `vendor/sam3` | A pinned copy of Meta's official SAM-3 repository. We need its *training* code and config files, which are not included in the pip-installable package. We never edit it. | Imported by finetune |
@@ -50,9 +49,10 @@ Why this shape? Two rules from the build spec drove it:
 This is the most important flow to understand. The user clicks a field in the
 UI:
 
-1. **UI** (`services/ui/ui/app.py`, `on_click`) captures the pixel the user
-   clicked and sends it to the API:
-   `POST /segment/interactive {"image_id": …, "points": [{"x": 812, "y": 640, "label": 1}]}`.
+1. **Map UI** (`services/web/src/App.jsx`, `handleMapClick`) takes the map
+   coordinate the user clicked, which is in the image's own CRS, and sends it
+   to the API (the API converts it to a pixel):
+   `POST /segment/interactive {"image_id": …, "coord_space": "image", "points": [{"x": 500812, "y": 4649640, "label": 1}]}`.
    (`label: 1` means "this point is *on* the thing I want"; `0` would mean
    "this point is background — avoid it".)
 2. **API route** (`services/api/app/routes/segment.py`) looks the image up in
@@ -75,7 +75,9 @@ UI:
    saved logits — with `status='proposed'` and `source='model'`. Saving
    happens *before* the human decides anything; even proposals are data.
 6. The response goes back: an `annotation_id` plus a GeoJSON polygon. The UI
-   draws it over the image (`services/ui/ui/overlay.py`).
+   reloads the image's outlines (`GET /annotations/geojson`) and draws them on
+   the map (`services/web/src/components/MapView.jsx`), where the user can
+   drag the new outline's corners to fix it.
 
 ### The correction step (why logits are saved)
 
@@ -241,8 +243,9 @@ against live PostGIS.
 database): all API routes with the model replaced by `MockBackend` and the
 database by `InMemoryRepository` (`services/api/tests/api_test_support.py`);
 mask-to-polygon and CRS math; the full COCO export; training command and
-config generation for both backends, with ssh scripted for SLURM; the UI's
-HTTP client, rendering and overlays.
+config generation for both backends, with ssh scripted for SLURM; the map
+UI's coordinate handling, click sessions and review queue (`npm test` in
+`services/web`).
 
 **Only unit-tested so far:** saving tiled-sweep results as annotations and
 `/annotations/geojson`, a training run, adapter extraction, held-out

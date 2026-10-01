@@ -25,9 +25,9 @@
 
   <!-- UI -->
   <rect class="box" x="240" y="50" width="200" height="90"/>
-  <text class="title" x="340" y="78" text-anchor="middle">UI (Gradio)</text>
-  <text class="sub" x="340" y="98" text-anchor="middle">services/ui — port 7860</text>
-  <text class="sub" x="340" y="116" text-anchor="middle">clicks, overlays, review</text>
+  <text class="title" x="340" y="78" text-anchor="middle">Map UI (React)</text>
+  <text class="sub" x="340" y="98" text-anchor="middle">services/web — port 8081</text>
+  <text class="sub" x="340" y="116" text-anchor="middle">map, clicks, edits, review</text>
 
   <!-- API -->
   <rect class="box" x="530" y="40" width="250" height="120"/>

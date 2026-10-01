@@ -65,8 +65,6 @@ services/
   storage/init/          PostGIS schema (images, annotations, training_runs, jobs)
   web/                   React + OpenLayers map UI on port 8081 (nginx; /api is
                          forwarded to the api). Dev: npm run dev, tests: npm test
-  ui/                    Gradio app on port 7860 — click/refine/accept/find-similar,
-                         tiled jobs, annotation browser. HTTP-only client of the api.
   finetune/              seg-finetune CLI: export → train → status → extract →
                          evaluate → publish  (tests: services/finetune/tests)
 vendor/sam3/             pinned facebookresearch/sam3 checkout (see VENDORED.md)
@@ -91,8 +89,9 @@ writes one for every image it downloads.
 
 ```bash
 uv venv .venv --python 3.12
-uv pip install -e services/api -e services/finetune -e services/ui pytest httpx
+uv pip install -e services/api -e services/finetune pytest httpx
 .venv/bin/python -m pytest services
+cd services/web && npm ci && npm test   # map UI helpers
 ```
 
 ## Running it for real — order, credentials, hardware
@@ -110,7 +109,6 @@ docker compose up -d storage        # schema auto-applies on first boot
 docker compose up -d api            # first start downloads gated weights; watch:
 curl localhost:8000/healthz         # {"status":"loading"} → {"status":"ready"}
 docker compose up -d web            # map UI: http://localhost:8081
-docker compose up -d ui             # older Gradio UI: http://localhost:7860
 ```
 
 ### Upgrading an existing database
