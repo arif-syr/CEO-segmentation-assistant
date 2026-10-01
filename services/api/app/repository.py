@@ -98,6 +98,11 @@ class Repository(ABC):
     ) -> AnnotationRecord | None: ...
 
     @abstractmethod
+    async def delete_proposals_by_job(self, job_id: uuid.UUID) -> int:
+        """Discard a tiled sweep's unreviewed proposals. Never removes
+        annotations a human accepted or rejected — those are decisions."""
+
+    @abstractmethod
     async def create_job(self, record: JobRecord) -> JobRecord: ...
 
     @abstractmethod
@@ -301,6 +306,20 @@ class PostgresRepository(Repository):
             split=row["split"],
             created_by=row["created_by"],
         )
+
+    async def delete_proposals_by_job(self, job_id: uuid.UUID) -> int:
+        pool = self._require_pool()
+        # status filter is the safety property: a sweep's output can be swept
+        # away again, but anything a human ruled on survives.
+        result = await pool.execute(
+            """
+            DELETE FROM annotations
+            WHERE status = 'proposed' AND prompt->>'job_id' = $1
+            """,
+            str(job_id),
+        )
+        # asyncpg returns a command tag like "DELETE 371"
+        return int(result.split()[-1]) if result else 0
 
     # -- jobs --------------------------------------------------------------
 

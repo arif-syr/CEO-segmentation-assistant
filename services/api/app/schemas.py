@@ -184,6 +184,24 @@ class AnnotationCreateRequest(BaseModel):
     created_by: str | None = None
 
 
+class FeatureCollectionResponse(BaseModel):
+    """RFC 7946 FeatureCollection — what a map client consumes directly.
+
+    `crs` is echoed for clarity: RFC 7946 removed the crs member and mandates
+    WGS84, so when coordinates are anything else (pixel space, or an explicitly
+    requested image CRS) callers need to be told rather than left to assume.
+    """
+
+    type: Literal["FeatureCollection"] = "FeatureCollection"
+    features: list[dict[str, Any]]
+    crs: str | None = None
+    coord_space: Literal["wgs84", "image", "pixel"] = "wgs84"
+
+
+class DeletedResponse(BaseModel):
+    deleted: int
+
+
 class HealthResponse(BaseModel):
     status: Literal["ready", "loading", "error"]
     error: str | None = None

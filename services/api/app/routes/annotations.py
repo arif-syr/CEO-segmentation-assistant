@@ -8,12 +8,20 @@ distinguishable from raw model output.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from ..geo import WGS84, reproject_geometry
 from ..repository import AnnotationRecord, as_multipolygon
-from ..schemas import AnnotationCreateRequest, AnnotationResponse, AnnotationUpdateRequest
+from ..schemas import (
+    AnnotationCreateRequest,
+    AnnotationResponse,
+    AnnotationUpdateRequest,
+    FeatureCollectionResponse,
+)
 
 router = APIRouter(prefix="/annotations", tags=["annotations"])
 
@@ -41,6 +49,82 @@ async def list_annotations(
 ) -> list[AnnotationResponse]:
     records = await request.app.state.repo.list_annotations(image_id=image_id, status=status)
     return [_to_response(r) for r in records]
+
+
+@router.get("/geojson", response_model=FeatureCollectionResponse)
+async def annotations_geojson(
+    request: Request,
+    image_id: uuid.UUID = Query(description="Required: one image means one CRS"),
+    status: str | None = Query(default=None, pattern="^(proposed|accepted|rejected)$"),
+    crs: Literal["wgs84", "image"] = Query(
+        default="wgs84",
+        description="wgs84 (default, RFC 7946 lon/lat — what web maps expect) "
+        "or image (native CRS, for GIS and training exports)",
+    ),
+) -> FeatureCollectionResponse:
+    """Every annotation for one image, as a GeoJSON FeatureCollection.
+
+    This is the endpoint a map frontend (Mapbox/MapLibre/Leaflet) points at.
+    `image_id` is required deliberately: a collection must not mix coordinate
+    systems, and one image has exactly one.
+
+    Each Feature carries its `annotation_id` as the GeoJSON `id`, so clients can
+    address a polygon directly — Mapbox feature-state, click-to-select, and
+    PUT /annotations/{id} for edits all key off it.
+    """
+    state = request.app.state
+    image = await state.repo.get_image(image_id)
+    if image is None:
+        raise HTTPException(status_code=404, detail="image not found")
+
+    if crs == "wgs84" and not image.crs:
+        raise HTTPException(
+            status_code=422,
+            detail="image is not georeferenced, so its annotations are in pixel "
+            "space and cannot be reprojected to lon/lat. Request crs=image to "
+            "get the pixel coordinates as they are stored.",
+        )
+
+    records = await state.repo.list_annotations(image_id=image_id, status=status)
+
+    features = []
+    for record in records:
+        if record.geometry is None:
+            continue
+        geometry = record.geometry
+        if crs == "wgs84":
+            geometry = await asyncio.to_thread(
+                reproject_geometry, geometry, image.crs, WGS84
+            )
+        features.append(
+            {
+                "type": "Feature",
+                "id": str(record.annotation_id),
+                "geometry": geometry,
+                "properties": {
+                    "annotation_id": str(record.annotation_id),
+                    "label": record.label,
+                    "status": record.status,
+                    "source": record.source,
+                    "split": record.split,
+                    "score": record.score,
+                    "created_by": record.created_by,
+                    # lets a client group or discard a whole tiled sweep
+                    "job_id": (record.prompt or {}).get("job_id"),
+                    "prompt_type": (record.prompt or {}).get("type"),
+                },
+            }
+        )
+
+    if crs == "wgs84":
+        return FeatureCollectionResponse(
+            features=features, crs=WGS84, coord_space="wgs84"
+        )
+    return FeatureCollectionResponse(
+        features=features,
+        crs=image.crs,
+        coord_space="image" if image.crs else "pixel",
+    )
 
 
 @router.get("/{annotation_id}", response_model=AnnotationResponse)

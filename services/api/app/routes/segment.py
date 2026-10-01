@@ -31,6 +31,7 @@ from ..schemas import (
     ConceptInstance,
     ConceptSegmentRequest,
     ConceptSegmentResponse,
+    DeletedResponse,
     InteractiveSegmentRequest,
     InteractiveSegmentResponse,
     JobCreatedResponse,
@@ -290,6 +291,21 @@ async def segment_tiled(body: TiledSegmentRequest, request: Request) -> JobCreat
     return JobCreatedResponse(
         job_id=job.job_id, status=job.status, poll=f"/segment/jobs/{job.job_id}"
     )
+
+
+@router.delete("/jobs/{job_id}/annotations", response_model=DeletedResponse)
+async def discard_job_annotations(job_id: uuid.UUID, request: Request) -> DeletedResponse:
+    """Discard the unreviewed proposals a tiled sweep produced.
+
+    A single sweep can add hundreds of rows; without this they would be
+    permanent clutter. Anything already accepted or rejected is kept — those
+    are human decisions, not sweep output.
+    """
+    job = await request.app.state.repo.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    deleted = await request.app.state.repo.delete_proposals_by_job(job_id)
+    return DeletedResponse(deleted=deleted)
 
 
 @router.get("/jobs/{job_id}", response_model=JobStatusResponse)

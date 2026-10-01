@@ -8,6 +8,8 @@ GPU, no network, and no model weights.
 from __future__ import annotations
 
 import copy
+import json
+import os
 import uuid
 from typing import Any
 
@@ -78,6 +80,15 @@ class InMemoryRepository(Repository):
                 setattr(record, key, value)
         return copy.deepcopy(record)
 
+    async def delete_proposals_by_job(self, job_id: uuid.UUID) -> int:
+        doomed = [
+            a for a in self.annotations.values()
+            if a.status == "proposed" and (a.prompt or {}).get("job_id") == str(job_id)
+        ]
+        for annotation in doomed:
+            del self.annotations[annotation.annotation_id]
+        return len(doomed)
+
     async def create_job(self, record: JobRecord) -> JobRecord:
         self.jobs[record.job_id] = copy.deepcopy(record)
         return record
@@ -101,6 +112,8 @@ class MockBackend(Backend):
         self.tiled_calls: list[dict[str, Any]] = []
         self.concept_instance_count = 2
         self.fail_tiled: Exception | None = None
+        self.tiled_feature_count = 3
+        self.write_tiled_vectors = True  # set False to simulate missing output
 
     def load(self) -> None:
         self._loaded = True
@@ -158,7 +171,23 @@ class MockBackend(Backend):
         )
         if self.fail_tiled is not None:
             raise self.fail_tiled
+
+        # Write real files, as samgeo does — otherwise the ingest step that
+        # turns sweep output into annotations would never be exercised.
+        os.makedirs(output_dir, exist_ok=True)
+        vector_uri = os.path.join(output_dir, "masks.geojson")
+        if self.write_tiled_vectors:
+            features = [
+                {
+                    "type": "Feature",
+                    "properties": {"value": float(i)},
+                    "geometry": square_geometry(x0=10 + 40 * i),
+                }
+                for i in range(self.tiled_feature_count)
+            ]
+            with open(vector_uri, "w") as f:
+                json.dump({"type": "FeatureCollection", "features": features}, f)
         return {
-            "mask_raster_uri": f"{output_dir}/masks.tif",
-            "vector_uri": f"{output_dir}/masks.geojson",
+            "mask_raster_uri": os.path.join(output_dir, "masks.tif"),
+            "vector_uri": vector_uri,
         }

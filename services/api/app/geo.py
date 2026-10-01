@@ -63,6 +63,26 @@ def mask_to_geojson(
     return mapping(merged)
 
 
+WGS84 = "EPSG:4326"
+
+
+def reproject_geometry(geometry: dict[str, Any], src_crs: str, dst_crs: str = WGS84):
+    """Reproject a GeoJSON geometry between coordinate reference systems.
+
+    Needed because GeoJSON (RFC 7946) mandates WGS84 lon/lat, while annotation
+    geometry is stored in the source image's CRS (often Web Mercator or UTM).
+    Handing image-CRS coordinates to a web map places them somewhere absurd —
+    EPSG:3857 metres look like millions of degrees.
+
+    Uses rasterio's transform_geom, already a dependency here; no extra library.
+    """
+    if src_crs == dst_crs:
+        return geometry
+    from rasterio.warp import transform_geom
+
+    return transform_geom(src_crs, dst_crs, geometry)
+
+
 def geometry_to_pixel_box(
     geometry: dict[str, Any],
     source_uri: str | None = None,
