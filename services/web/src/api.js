@@ -63,6 +63,15 @@ export const api = {
   getJob: (jobId) => request(`/segment/jobs/${jobId}`),
   discardSweep: (jobId) => request(`/segment/jobs/${jobId}/annotations`, { method: "DELETE" }),
 
+  listAreas: ({ imageId, status } = {}) =>
+    request("/areas", { query: { image_id: imageId, status } }),
+  createArea: ({ imageId, label, geometry }) =>
+    request("/areas", { method: "POST", body: { image_id: imageId, label, geometry } }),
+  // action: submit | approve | return | reopen
+  areaAction: (areaId, action, note) =>
+    request(`/areas/${areaId}`, { method: "PUT", body: { action, note: note ?? null } }),
+  deleteArea: (areaId) => request(`/areas/${areaId}`, { method: "DELETE" }),
+
   // points: [{x, y, label}] in the image's own coordinates (label 1 = include)
   segmentClick: ({ imageId, points, label, priorId }) =>
     request("/segment/interactive", {

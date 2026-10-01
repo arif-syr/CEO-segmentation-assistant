@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api.js";
 import { addPoint, clickRequest, emptySession, withResult } from "./clickSession.js";
 import { imageFrame } from "./frame.js";
+import AreasPanel from "./components/AreasPanel.jsx";
 import ImageList from "./components/ImageList.jsx";
 import MapView from "./components/MapView.jsx";
 import ReviewPanel from "./components/ReviewPanel.jsx";
@@ -10,8 +11,12 @@ import SegmentPanel from "./components/SegmentPanel.jsx";
 import SweepPanel from "./components/SweepPanel.jsx";
 import { nextId, reviewQueue, sweepsIn } from "./review.js";
 
-const MODE_KEYS = { 1: "select", 2: "click", 3: "draw" };
-const TABS = { outline: "Outline", review: "Review", sweep: "Sweep" };
+const MODE_KEYS = { 1: "select", 2: "click", 3: "draw", 4: "area" };
+const TABS = { outline: "Outline", review: "Review", sweep: "Sweep", areas: "Areas" };
+
+function basename(path) {
+  return path.split("/").pop();
+}
 
 // the last sweep started on each image survives a page reload
 function rememberedSweep(imageId) {
@@ -48,6 +53,8 @@ export default function App() {
   const [useExample, setUseExample] = useState(true);
   const [focus, setFocus] = useState(null);
   const [job, setJob] = useState(null);
+  const [areas, setAreas] = useState([]);
+  const [waiting, setWaiting] = useState([]);
 
   const image = images.find((i) => i.image_id === imageId) ?? null;
   const frame = useMemo(() => {
@@ -98,9 +105,15 @@ export default function App() {
     () => api.listImages().then(setImages).catch(report),
     [report]
   );
+  // outlines and area counts change together, so they are reloaded together
   const refreshAnnotations = useCallback(() => {
-    if (!imageId) return Promise.resolve();
-    return api.annotationsGeojson(imageId).then(setAnnotations).catch(report);
+    const submitted = api.listAreas({ status: "submitted" }).then(setWaiting);
+    if (!imageId) return submitted.catch(report);
+    return Promise.all([
+      api.annotationsGeojson(imageId).then(setAnnotations),
+      api.listAreas({ imageId }).then(setAreas),
+      submitted,
+    ]).catch(report);
   }, [imageId, report]);
 
   useEffect(() => {
@@ -116,6 +129,7 @@ export default function App() {
 
   useEffect(() => {
     setAnnotations(null);
+    setAreas([]);
     setSelectedId(null);
     setSession(emptySession);
     refreshAnnotations();
@@ -291,6 +305,48 @@ export default function App() {
     [run, refreshAnnotations]
   );
 
+  // --- labeled areas -------------------------------------------------------
+
+  const drawArea = useCallback(
+    async (geometry) => {
+      const created = await run("Saving area…", () =>
+        api.createArea({ imageId, label, geometry })
+      );
+      setMode("select");
+      await refreshAnnotations();
+      if (created) setMessage(`Area saved. Outline every “${label}” inside it, then submit.`);
+    },
+    [run, imageId, label, refreshAnnotations]
+  );
+
+  const zoomArea = useCallback((area) => {
+    setImageId(area.image_id);
+    setFocus({ id: area.area_id, kind: "area", nonce: Date.now() });
+  }, []);
+
+  const actOnArea = useCallback(
+    async (area, action) => {
+      if (action === "delete") {
+        if (!window.confirm(`Delete this “${area.label}” area? Its outlines are kept.`)) return;
+        await run("Deleting area…", () => api.deleteArea(area.area_id));
+      } else {
+        let note;
+        if (action === "return") {
+          note = window.prompt("What needs fixing?");
+          if (note === null) return;
+        }
+        await run("Saving…", () => api.areaAction(area.area_id, action, note));
+      }
+      await refreshAnnotations();
+    },
+    [run, refreshAnnotations]
+  );
+
+  const imageNames = useMemo(
+    () => Object.fromEntries(images.map((i) => [i.image_id, basename(i.source_uri)])),
+    [images]
+  );
+
   // keyboard shortcuts (ignored while typing in a field)
   useEffect(() => {
     const onKey = (event) => {
@@ -335,6 +391,8 @@ export default function App() {
             onMapClick={handleMapClick}
             onModify={handleModify}
             onDraw={handleDraw}
+            areas={areas}
+            onDrawArea={drawArea}
             focus={focus}
           />
         ) : (
@@ -375,6 +433,18 @@ export default function App() {
             onReject={() => reviewCurrent({ status: "rejected" })}
             onEdit={() => { setMode("select"); setTab("outline"); }}
             onAcceptAll={acceptAll}
+          />
+        )}
+        {image && tab === "areas" && (
+          <AreasPanel
+            label={label}
+            mode={mode}
+            onDrawMode={() => setMode(mode === "area" ? "select" : "area")}
+            areas={areas}
+            waiting={waiting}
+            imageNames={imageNames}
+            onZoom={zoomArea}
+            onAction={actOnArea}
           />
         )}
         {image && tab === "sweep" && (

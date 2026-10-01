@@ -58,3 +58,26 @@ const POINT_STYLES = {
 export function pointStyle(feature) {
   return POINT_STYLES[Boolean(feature.get("include"))];
 }
+
+export const AREA_COLORS = {
+  draft: "#9aa4b2",
+  submitted: "#2f7dff",
+  approved: "#2bb24c",
+  returned: "#e5484d",
+};
+
+// labeled areas: dashed outline, colored by review status
+export function areaStyle(feature) {
+  const color = AREA_COLORS[feature.get("status")] ?? "#9aa4b2";
+  return new Style({
+    stroke: new Stroke({ color, width: 2, lineDash: [8, 6] }),
+    text: new Text({
+      text: `${feature.get("label")} (${feature.get("status")})`,
+      font: "600 12px system-ui, sans-serif",
+      fill: new Fill({ color: "#fff" }),
+      stroke: new Stroke({ color: "#000", width: 3 }),
+      placement: "line",
+      overflow: true,
+    }),
+  });
+}

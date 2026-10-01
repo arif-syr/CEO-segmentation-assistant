@@ -62,7 +62,7 @@ section { margin-bottom: 16px; }
 .status.proposed { color: #8a6100; }
 .status.accepted { color: #1b7a35; }
 .status.rejected { color: #a12020; }
-.map.mode-click, .map.mode-draw { cursor: crosshair; }
+.map.mode-click, .map.mode-draw, .map.mode-area { cursor: crosshair; }
 .check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin: 4px 0 8px; }
 .grow { flex: 1; text-align: center; align-self: center; }
 .tabs { display: flex; gap: 2px; margin: 0 -12px 12px; border-bottom: 1px solid var(--line); }
@@ -72,3 +72,6 @@ section { margin-bottom: 16px; }
 .field.inline input { width: 100%; }
 ul.plain { list-style: none; margin: 0; padding: 0; }
 .label-field { margin-top: 0; }
+.between { justify-content: space-between; align-items: center; }
+.badge { font-size: 11px; border: 1px solid; border-radius: 10px; padding: 0 8px; }
+.note { color: #a12020; margin: 4px 0; }

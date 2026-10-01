@@ -7,6 +7,7 @@
 //   select  click an outline to select it; drag its corners to edit
 //   click   each click is a point for SAM-3 (Alt+click = exclude)
 //   draw    draw an outline by hand (double-click to finish)
+//   area    drag a rectangle to mark a labeled area
 import { useEffect, useRef } from "react";
 import Collection from "ol/Collection.js";
 import Feature from "ol/Feature.js";
@@ -28,7 +29,8 @@ import "ol/ol.css";
 
 import { api } from "../api.js";
 import { collectionToMap } from "../frame.js";
-import { annotationStyle, pointStyle } from "../styles.js";
+import { annotationStyle, areaStyle, pointStyle } from "../styles.js";
+import { createBox } from "ol/interaction/Draw.js";
 
 const format = new GeoJSON();
 
@@ -47,16 +49,19 @@ export default function MapView({
   onMapClick,
   onModify,
   onDraw,
-  focus, // {id, nonce}: zoom to that outline whenever nonce changes
+  areas = [],
+  onDrawArea,
+  focus, // {id, nonce, kind?: "area"}: zoom to that outline/area when nonce changes
 }) {
   const target = useRef(null);
   const mapRef = useRef(null);
   const vectorRef = useRef(new VectorSource());
   const pointsRef = useRef(new VectorSource());
+  const areasRef = useRef(new VectorSource());
   const selectedRef = useRef(selectedId);
   // latest callbacks, so map listeners never go stale
   const handlers = useRef({});
-  handlers.current = { onSelect, onMapClick, onModify, onDraw, mode };
+  handlers.current = { onSelect, onMapClick, onModify, onDraw, onDrawArea, mode };
 
   // create the map once
   useEffect(() => {
@@ -68,6 +73,7 @@ export default function MapView({
           style: (feature) => annotationStyle(feature, selectedRef.current),
           zIndex: 10,
         }),
+        new VectorLayer({ source: areasRef.current, style: areaStyle, zIndex: 5 }),
         new VectorLayer({ source: pointsRef.current, style: pointStyle, zIndex: 20 }),
       ],
       controls: defaultControls().extend([new ScaleLine()]),
@@ -136,6 +142,24 @@ export default function MapView({
     source.addFeatures(format.readFeatures(collectionToMap(annotations, frame)));
   }, [annotations, frame]);
 
+  // labeled areas
+  useEffect(() => {
+    const source = areasRef.current;
+    source.clear();
+    if (!frame) return;
+    source.addFeatures(
+      areas.map((area) => {
+        const feature = format.readFeature({
+          type: "Feature",
+          geometry: frame.toMap(area.geometry),
+          properties: { label: area.label, status: area.status },
+        });
+        feature.setId(area.area_id);
+        return feature;
+      })
+    );
+  }, [areas, frame]);
+
   // click points of the object being outlined
   useEffect(() => {
     const source = pointsRef.current;
@@ -156,12 +180,13 @@ export default function MapView({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !focus?.id) return;
-    const feature = vectorRef.current.getFeatureById(focus.id);
+    const source = focus.kind === "area" ? areasRef.current : vectorRef.current;
+    const feature = source.getFeatureById(focus.id);
     if (!feature) return;
     const extent = feature.getGeometry().getExtent();
     const size = Math.max(getWidth(extent), getHeight(extent));
     map.getView().fit(buffer(extent, size * 1.5), { duration: 250 });
-  }, [focus, annotations]);
+  }, [focus, annotations, areas]);
 
   // corner editing of the selected outline (select tool only)
   useEffect(() => {
@@ -184,6 +209,18 @@ export default function MapView({
     const draw = new Draw({ type: "Polygon" });
     draw.on("drawend", (event) => {
       handlers.current.onDraw?.(frame.toApi(geometryToJson(event.feature.getGeometry())));
+    });
+    map.addInteraction(draw);
+    return () => map.removeInteraction(draw);
+  }, [mode, frame]);
+
+  // labeled area rectangle
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || mode !== "area" || !frame) return;
+    const draw = new Draw({ type: "Circle", geometryFunction: createBox() });
+    draw.on("drawend", (event) => {
+      handlers.current.onDrawArea?.(frame.toApi(geometryToJson(event.feature.getGeometry())));
     });
     map.addInteraction(draw);
     return () => map.removeInteraction(draw);
