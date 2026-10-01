@@ -16,7 +16,15 @@ from typing import Any
 import numpy as np
 
 from app.backends.base import Backend, InstanceResult
-from app.repository import AnnotationRecord, ImageRecord, JobRecord, Repository
+from datetime import datetime, timezone
+
+from app.repository import (
+    AnnotationRecord,
+    ImageRecord,
+    JobRecord,
+    LabeledAreaRecord,
+    Repository,
+)
 
 
 def square_geometry(x0: float = 10, y0: float = 10, size: float = 20) -> dict[str, Any]:
@@ -35,6 +43,7 @@ class InMemoryRepository(Repository):
         self.images: dict[uuid.UUID, ImageRecord] = {}
         self.annotations: dict[uuid.UUID, AnnotationRecord] = {}
         self.jobs: dict[uuid.UUID, JobRecord] = {}
+        self.areas: dict[uuid.UUID, LabeledAreaRecord] = {}
 
     async def add_image(self, record: ImageRecord) -> ImageRecord:
         self.images[record.image_id] = copy.deepcopy(record)
@@ -96,6 +105,44 @@ class InMemoryRepository(Repository):
         for annotation in doomed:
             del self.annotations[annotation.annotation_id]
         return len(doomed)
+
+    async def add_area(self, record: LabeledAreaRecord) -> LabeledAreaRecord:
+        record = copy.deepcopy(record)
+        record.created_at = record.created_at or datetime.now(timezone.utc)
+        self.areas[record.area_id] = record
+        return copy.deepcopy(record)
+
+    async def get_area(self, area_id: uuid.UUID) -> LabeledAreaRecord | None:
+        return copy.deepcopy(self.areas.get(area_id))
+
+    async def list_areas(self, image_id=None, status=None) -> list[LabeledAreaRecord]:
+        return [
+            copy.deepcopy(a) for a in self.areas.values()
+            if (image_id is None or a.image_id == image_id)
+            and (status is None or a.status == status)
+        ]
+
+    async def update_area(self, area_id: uuid.UUID, fields: dict[str, Any]):
+        record = self.areas.get(area_id)
+        if record is None:
+            return None
+        for key, value in fields.items():
+            setattr(record, key, value)
+        return copy.deepcopy(record)
+
+    async def delete_area(self, area_id: uuid.UUID) -> bool:
+        return self.areas.pop(area_id, None) is not None
+
+    async def count_annotations_in_area(self, area: LabeledAreaRecord) -> dict[str, int]:
+        from shapely.geometry import shape
+
+        region = shape(area.geometry)
+        counts = {"proposed": 0, "accepted": 0, "rejected": 0}
+        for a in self.annotations.values():
+            if (a.image_id == area.image_id and a.label == area.label
+                    and a.geometry and shape(a.geometry).intersects(region)):
+                counts[a.status] += 1
+        return counts
 
     async def create_job(self, record: JobRecord) -> JobRecord:
         self.jobs[record.job_id] = copy.deepcopy(record)

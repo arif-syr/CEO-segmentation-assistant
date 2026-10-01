@@ -19,7 +19,7 @@ import json
 import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +73,24 @@ class AnnotationRecord:
                 self.edit_method = "model"
         elif self.source == "human_new" and self.edit_method is None:
             self.edit_method = "drawn"
+
+
+@dataclass
+class LabeledAreaRecord:
+    """A region of one image where every object of `label` is outlined."""
+
+    area_id: uuid.UUID
+    image_id: uuid.UUID
+    geometry: dict[str, Any]  # GeoJSON Polygon, same coordinate space as annotations
+    label: str
+    status: str = "draft"     # draft | submitted | approved | returned
+    note: str | None = None
+    created_at: datetime | None = None
+    submitted_at: datetime | None = None
+    reviewed_at: datetime | None = None
+
+
+AREA_UPDATABLE = {"geometry", "label", "status", "note", "submitted_at", "reviewed_at"}
 
 
 @dataclass
@@ -133,6 +151,30 @@ class Repository(ABC):
     async def delete_proposals_by_job(self, job_id: uuid.UUID) -> int:
         """Discard a tiled sweep's unreviewed proposals. Never removes
         annotations a human accepted or rejected — those are decisions."""
+
+    @abstractmethod
+    async def add_area(self, record: LabeledAreaRecord) -> LabeledAreaRecord: ...
+
+    @abstractmethod
+    async def get_area(self, area_id: uuid.UUID) -> LabeledAreaRecord | None: ...
+
+    @abstractmethod
+    async def list_areas(
+        self, image_id: uuid.UUID | None = None, status: str | None = None
+    ) -> list[LabeledAreaRecord]: ...
+
+    @abstractmethod
+    async def update_area(
+        self, area_id: uuid.UUID, fields: dict[str, Any]
+    ) -> LabeledAreaRecord | None: ...
+
+    @abstractmethod
+    async def delete_area(self, area_id: uuid.UUID) -> bool: ...
+
+    @abstractmethod
+    async def count_annotations_in_area(self, area: LabeledAreaRecord) -> dict[str, int]:
+        """Annotations on the area's image with the area's label that overlap
+        it, counted by status: {"proposed": n, "accepted": n, "rejected": n}."""
 
     @abstractmethod
     async def create_job(self, record: JobRecord) -> JobRecord: ...
@@ -404,6 +446,114 @@ class PostgresRepository(Repository):
         )
         # asyncpg returns a command tag like "DELETE 371"
         return int(result.split()[-1]) if result else 0
+
+    # -- labeled areas ----------------------------------------------------
+
+    _AREA_COLS = (
+        "area_id, image_id, ST_AsGeoJSON(geom, 9, 0)::text AS geom_json, label, status, "
+        "note, created_at, submitted_at, reviewed_at"
+    )
+
+    async def add_area(self, record: LabeledAreaRecord) -> LabeledAreaRecord:
+        pool = self._require_pool()
+        await pool.execute(
+            """
+            INSERT INTO labeled_areas (area_id, image_id, geom, label, status, note)
+            VALUES ($1, $2, ST_SetSRID(ST_GeomFromGeoJSON($3::text), image_srid($2)),
+                    $4, $5, $6)
+            """,
+            record.area_id,
+            record.image_id,
+            json.dumps(record.geometry),
+            record.label,
+            record.status,
+            record.note,
+        )
+        return await self.get_area(record.area_id)
+
+    async def get_area(self, area_id: uuid.UUID) -> LabeledAreaRecord | None:
+        pool = self._require_pool()
+        row = await pool.fetchrow(
+            f"SELECT {self._AREA_COLS} FROM labeled_areas WHERE area_id = $1", area_id
+        )
+        return self._area_from_row(row) if row else None
+
+    async def list_areas(
+        self, image_id: uuid.UUID | None = None, status: str | None = None
+    ) -> list[LabeledAreaRecord]:
+        pool = self._require_pool()
+        clauses, args = [], []
+        if image_id is not None:
+            args.append(image_id)
+            clauses.append(f"image_id = ${len(args)}")
+        if status is not None:
+            args.append(status)
+            clauses.append(f"status = ${len(args)}")
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = await pool.fetch(
+            f"SELECT {self._AREA_COLS} FROM labeled_areas {where} ORDER BY created_at", *args
+        )
+        return [self._area_from_row(r) for r in rows]
+
+    async def update_area(
+        self, area_id: uuid.UUID, fields: dict[str, Any]
+    ) -> LabeledAreaRecord | None:
+        pool = self._require_pool()
+        sets, args = [], []
+        for key, value in fields.items():
+            if key not in AREA_UPDATABLE:
+                raise ValueError(f"area field not updatable: {key}")
+            if key == "geometry":
+                args.append(json.dumps(value))
+                sets.append(
+                    f"geom = ST_SetSRID(ST_GeomFromGeoJSON(${len(args)}::text), "
+                    "image_srid(image_id))"
+                )
+            else:
+                args.append(value)
+                sets.append(f"{key} = ${len(args)}")
+        if sets:
+            args.append(area_id)
+            await pool.execute(
+                f"UPDATE labeled_areas SET {', '.join(sets)} WHERE area_id = ${len(args)}",
+                *args,
+            )
+        return await self.get_area(area_id)
+
+    async def delete_area(self, area_id: uuid.UUID) -> bool:
+        pool = self._require_pool()
+        result = await pool.execute("DELETE FROM labeled_areas WHERE area_id = $1", area_id)
+        return result.endswith(" 1")
+
+    async def count_annotations_in_area(self, area: LabeledAreaRecord) -> dict[str, int]:
+        pool = self._require_pool()
+        rows = await pool.fetch(
+            """
+            SELECT a.status, count(*) AS n
+            FROM annotations a JOIN labeled_areas l ON l.area_id = $1
+            WHERE a.image_id = l.image_id AND a.label = l.label
+              AND a.geom IS NOT NULL AND ST_Intersects(a.geom, l.geom)
+            GROUP BY a.status
+            """,
+            area.area_id,
+        )
+        counts = {"proposed": 0, "accepted": 0, "rejected": 0}
+        counts.update({row["status"]: row["n"] for row in rows})
+        return counts
+
+    @staticmethod
+    def _area_from_row(row) -> LabeledAreaRecord:
+        return LabeledAreaRecord(
+            area_id=row["area_id"],
+            image_id=row["image_id"],
+            geometry=json.loads(row["geom_json"]),
+            label=row["label"],
+            status=row["status"],
+            note=row["note"],
+            created_at=row["created_at"],
+            submitted_at=row["submitted_at"],
+            reviewed_at=row["reviewed_at"],
+        )
 
     # -- jobs --------------------------------------------------------------
 

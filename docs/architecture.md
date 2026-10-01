@@ -132,6 +132,11 @@ API at startup (`services/api/app/migrations.py`). Four core tables:
   overlap (1 = no change), and `edit_method` records how the current outline
   was made (`model`, `refine_click`, `vertex_edit`, `drawn`). Geometries are
   stored with the image's EPSG code as their SRID (0 for PNGs).
+- **labeled_areas** — regions of an image where someone declares that every
+  object of one label is outlined (`routes/areas.py`). They move from
+  `draft` to `submitted` (refused while unreviewed proposals of that label
+  remain inside) to `approved` or `returned` with a reviewer's note. Only
+  approved areas count as complete training data.
 - **jobs** — bookkeeping for long-running work (currently: full-scene tiled
   sweeps). A job row is created *before* work starts, so the "is it done
   yet?" URL keeps working even if the API restarts mid-job.

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -230,6 +230,60 @@ class FeatureCollectionResponse(BaseModel):
     features: list[dict[str, Any]]
     crs: str | None = None
     coord_space: Literal["wgs84", "image", "pixel"] = "wgs84"
+
+
+# ---------------------------------------------------------------------------
+# Labeled areas
+# ---------------------------------------------------------------------------
+
+AreaStatus = Literal["draft", "submitted", "approved", "returned"]
+
+
+class AreaCreateRequest(BaseModel):
+    """Mark a region of an image where every object of `label` will be outlined.
+
+    `geometry` is a GeoJSON Polygon in the same coordinates as the image's
+    annotations: the image CRS for GeoTIFFs, pixels for PNGs.
+    """
+
+    image_id: UUID
+    label: str = Field(min_length=1)
+    geometry: dict[str, Any]
+
+
+class AreaUpdateRequest(BaseModel):
+    """Edit a draft/returned area, or move it through review.
+
+    action: submit (draft/returned -> submitted; refused while proposals of
+    the label remain inside), approve or return (submitted -> approved /
+    returned, `note` says why), reopen (submitted/approved -> draft).
+    """
+
+    action: Literal["submit", "approve", "return", "reopen"] | None = None
+    note: str | None = None
+    label: str | None = Field(default=None, min_length=1)
+    geometry: dict[str, Any] | None = None
+
+
+class AreaCounts(BaseModel):
+    proposed: int
+    accepted: int
+    rejected: int
+
+
+class AreaResponse(BaseModel):
+    area_id: UUID
+    image_id: UUID
+    geometry: dict[str, Any]
+    label: str
+    status: AreaStatus
+    note: str | None
+    created_at: datetime | None
+    submitted_at: datetime | None
+    reviewed_at: datetime | None
+    counts: AreaCounts = Field(
+        description="Annotations of this label overlapping the area, by status"
+    )
 
 
 class DeletedResponse(BaseModel):

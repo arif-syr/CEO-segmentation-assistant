@@ -136,6 +136,10 @@ default).
 annotation tagged with the job id. `DELETE /segment/jobs/{id}/annotations`
 discards a sweep's unreviewed proposals.
 
+`/areas` marks a region where every object of a label is outlined, then
+moves it through review (`submit`, `approve`, `return` with a note,
+`reopen`). Only approved areas are complete enough to train on.
+
 `GET /annotations/geojson?image_id=…` returns one image's annotations as a
 GeoJSON FeatureCollection in WGS84 lon/lat (for web maps), or in the image's
 own CRS with `crs=image`. Each feature's `id` is its `annotation_id`.
