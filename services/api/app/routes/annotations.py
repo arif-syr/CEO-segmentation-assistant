@@ -3,7 +3,8 @@
 Accepting, relabeling, re-drawing, or split-assigning writes straight to the
 annotations table; that table is the entire fine-tuning dataset later. A
 geometry edit flips source to 'human_correction' so corrections are
-distinguishable from raw model output.
+distinguishable from raw model output, and the model's original outline is
+kept in `original_geometry` with the overlap between the two in `edit_iou`.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
-from ..geo import WGS84, reproject_geometry
+from ..geo import WGS84, polygon_iou, reproject_geometry
 from ..repository import AnnotationRecord, as_multipolygon
 from ..schemas import (
     AnnotationCreateRequest,
@@ -38,6 +39,9 @@ def _to_response(record: AnnotationRecord) -> AnnotationResponse:
         status=record.status,
         split=record.split,
         created_by=record.created_by,
+        original_geometry=record.original_geometry,
+        edit_method=record.edit_method,
+        edit_iou=record.edit_iou,
     )
 
 
@@ -109,6 +113,8 @@ async def annotations_geojson(
                     "split": record.split,
                     "score": record.score,
                     "created_by": record.created_by,
+                    "edit_method": record.edit_method,
+                    "edit_iou": record.edit_iou,
                     # lets a client group or discard a whole tiled sweep
                     "job_id": (record.prompt or {}).get("job_id"),
                     "prompt_type": (record.prompt or {}).get("type"),
@@ -189,6 +195,16 @@ async def update_annotation(
         # an edited shape is human ground truth, not model output
         if existing.source == "model":
             fields["source"] = "human_correction"
+        # the model's outline is kept as it was first proposed, never edited
+        original = existing.original_geometry
+        if original is None and existing.source == "model":
+            original = existing.geometry
+            fields["original_geometry"] = original
+        if original is not None:
+            fields["edit_iou"] = await asyncio.to_thread(
+                polygon_iou, original, fields["geometry"]
+            )
+        fields["edit_method"] = body.edit_method or "vertex_edit"
     if not fields:
         return _to_response(existing)
 

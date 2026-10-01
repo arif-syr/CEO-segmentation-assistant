@@ -48,6 +48,21 @@ class AnnotationRecord:
     status: str = "proposed"
     split: str = "unassigned"
     created_by: str | None = None
+    # the model's outline, kept unchanged when a human edits `geometry`
+    original_geometry: dict[str, Any] | None = None
+    # how `geometry` was made: model | refine_click | vertex_edit | drawn
+    edit_method: str | None = None
+    # overlap of original_geometry vs geometry (0..1), set after an edit
+    edit_iou: float | None = None
+
+    def __post_init__(self):
+        if self.source == "model":
+            if self.original_geometry is None:
+                self.original_geometry = self.geometry
+            if self.edit_method is None:
+                self.edit_method = "model"
+        elif self.source == "human_new" and self.edit_method is None:
+            self.edit_method = "drawn"
 
 
 @dataclass
@@ -121,9 +136,20 @@ class Repository(ABC):
 # ---------------------------------------------------------------------------
 
 _ANNOTATION_COLS = (
-    "annotation_id, image_id, ST_AsGeoJSON(geom)::text AS geom_json, label, source, "
-    "prompt, score, mask_raster_uri, logits_uri, status, split, created_by"
+    "annotation_id, image_id, ST_AsGeoJSON(geom, 9, 0)::text AS geom_json, label, source, "
+    "prompt, score, mask_raster_uri, logits_uri, status, split, created_by, "
+    "ST_AsGeoJSON(original_geom, 9, 0)::text AS original_json, edit_method, edit_iou"
 )
+
+# GeoJSON text -> stored geometry with the image's SRID (image_srid() comes
+# from migration 002). `{p}` is the parameter holding the GeoJSON text and
+# `{image}` the expression for the image id.
+_GEOM_SQL = (
+    "CASE WHEN {p}::text IS NULL THEN NULL ELSE "
+    "ST_SetSRID(ST_Multi(ST_GeomFromGeoJSON({p}::text)), image_srid({image})) END"
+)
+
+_GEOMETRY_COLUMNS = {"geometry": "geom", "original_geometry": "original_geom"}
 
 _ANNOTATION_UPDATABLE = {
     "label",
@@ -134,6 +160,8 @@ _ANNOTATION_UPDATABLE = {
     "created_by",
     "mask_raster_uri",
     "logits_uri",
+    "edit_method",
+    "edit_iou",
 }
 
 
@@ -220,11 +248,11 @@ class PostgresRepository(Repository):
             """
             INSERT INTO annotations
                 (annotation_id, image_id, geom, label, source, prompt, score,
-                 mask_raster_uri, logits_uri, status, split, created_by)
-            VALUES ($1, $2,
-                    CASE WHEN $3::text IS NULL THEN NULL
-                         ELSE ST_Multi(ST_GeomFromGeoJSON($3::text)) END,
-                    $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                 mask_raster_uri, logits_uri, status, split, created_by,
+                 original_geom, edit_method, edit_iou)
+            VALUES ($1, $2, """ + _GEOM_SQL.format(p="$3", image="$2") + """,
+                    $4, $5, $6, $7, $8, $9, $10, $11, $12,
+                    """ + _GEOM_SQL.format(p="$13", image="$2") + """, $14, $15)
             """,
             record.annotation_id,
             record.image_id,
@@ -238,6 +266,9 @@ class PostgresRepository(Repository):
             record.status,
             record.split,
             record.created_by,
+            json.dumps(record.original_geometry) if record.original_geometry else None,
+            record.edit_method,
+            record.edit_iou,
         )
         return record
 
@@ -275,12 +306,10 @@ class PostgresRepository(Repository):
         pool = self._require_pool()
         sets, args = [], []
         for key, value in fields.items():
-            if key == "geometry":
+            if key in _GEOMETRY_COLUMNS:
                 args.append(json.dumps(as_multipolygon(value)) if value else None)
-                sets.append(
-                    f"geom = CASE WHEN ${len(args)}::text IS NULL THEN NULL "
-                    f"ELSE ST_Multi(ST_GeomFromGeoJSON(${len(args)}::text)) END"
-                )
+                sql = _GEOM_SQL.format(p=f"${len(args)}", image="image_id")
+                sets.append(f"{_GEOMETRY_COLUMNS[key]} = {sql}")
             elif key == "prompt":
                 args.append(json.dumps(value) if value is not None else None)
                 sets.append(f"prompt = ${len(args)}")
@@ -290,6 +319,7 @@ class PostgresRepository(Repository):
             else:
                 raise ValueError(f"annotation field not updatable: {key}")
         if sets:
+            sets.append("updated_at = now()")
             args.append(annotation_id)
             await pool.execute(
                 f"UPDATE annotations SET {', '.join(sets)} WHERE annotation_id = ${len(args)}",
@@ -312,6 +342,11 @@ class PostgresRepository(Repository):
             status=row["status"],
             split=row["split"],
             created_by=row["created_by"],
+            original_geometry=(
+                json.loads(row["original_json"]) if row["original_json"] else None
+            ),
+            edit_method=row["edit_method"],
+            edit_iou=row["edit_iou"],
         )
 
     async def delete_proposals_by_job(self, job_id: uuid.UUID) -> int:

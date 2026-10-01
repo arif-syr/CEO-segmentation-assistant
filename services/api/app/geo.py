@@ -83,6 +83,20 @@ def reproject_geometry(geometry: dict[str, Any], src_crs: str, dst_crs: str = WG
     return transform_geom(src_crs, dst_crs, geometry)
 
 
+def polygon_iou(a: dict[str, Any], b: dict[str, Any]) -> float:
+    """Overlap score of two GeoJSON (Multi)Polygons: shared area divided by
+    the area either covers. 1 = identical, 0 = no overlap. Both must be in the
+    same coordinate space."""
+    from shapely.geometry import shape
+    from shapely.validation import make_valid
+
+    first, second = make_valid(shape(a)), make_valid(shape(b))
+    union = first.union(second).area
+    if union == 0:
+        return 0.0
+    return float(first.intersection(second).area / union)
+
+
 def geometry_to_pixel_box(
     geometry: dict[str, Any],
     source_uri: str | None = None,

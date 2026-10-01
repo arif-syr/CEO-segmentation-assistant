@@ -125,7 +125,11 @@ API at startup (`services/api/app/migrations.py`). Four core tables:
   path (`logits_uri`), review `status` (`proposed`/`accepted`/`rejected`),
   and a train/val/test `split` used later by training. When a human edits a
   model polygon's shape, `source` flips to `human_correction` — so we can
-  always tell human truth apart from model guesses.
+  always tell human truth apart from model guesses. The model's outline is
+  kept unchanged in `original_geom`, `edit_iou` stores how much the two
+  overlap (1 = no change), and `edit_method` records how the current outline
+  was made (`model`, `refine_click`, `vertex_edit`, `drawn`). Geometries are
+  stored with the image's EPSG code as their SRID (0 for PNGs).
 - **jobs** — bookkeeping for long-running work (currently: full-scene tiled
   sweeps). A job row is created *before* work starts, so the "is it done
   yet?" URL keeps working even if the API restarts mid-job.

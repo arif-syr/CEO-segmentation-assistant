@@ -159,6 +159,7 @@ async def segment_interactive(
         prompt=prompt,
         score=result.score,
         logits_uri=logits_uri,
+        edit_method="refine_click" if body.prior_annotation_id else "model",
     )
     await state.repo.add_annotation(record)
 

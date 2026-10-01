@@ -82,7 +82,7 @@ class PostgresAnnotationSource(DatasetSource):
     _FETCH_SQL = """
         SELECT a.annotation_id,
                a.label,
-               ST_AsGeoJSON(a.geom)::text AS geom_json,
+               ST_AsGeoJSON(a.geom, 9, 0)::text AS geom_json,
                a.split,
                i.image_id, i.source_uri, i.kind, i.crs, i.width, i.height
         FROM annotations a

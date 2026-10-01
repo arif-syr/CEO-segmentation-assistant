@@ -145,6 +145,9 @@ class JobStatusResponse(BaseModel):
 # Annotations
 # ---------------------------------------------------------------------------
 
+# How an annotation's current geometry was made.
+EditMethod = Literal["model", "refine_click", "vertex_edit", "drawn"]
+
 class AnnotationResponse(BaseModel):
     annotation_id: UUID
     image_id: UUID
@@ -156,6 +159,13 @@ class AnnotationResponse(BaseModel):
     status: Literal["proposed", "accepted", "rejected"]
     split: Literal["train", "val", "test", "unassigned"]
     created_by: str | None
+    original_geometry: dict[str, Any] | None = Field(
+        default=None, description="The model's outline, unchanged by human edits"
+    )
+    edit_method: EditMethod | None = None
+    edit_iou: float | None = Field(
+        default=None, description="Overlap of original_geometry vs geometry (0..1)"
+    )
 
 
 class AnnotationUpdateRequest(BaseModel):
@@ -170,6 +180,10 @@ class AnnotationUpdateRequest(BaseModel):
     split: Literal["train", "val", "test", "unassigned"] | None = None
     geometry: dict[str, Any] | None = Field(
         default=None, description="GeoJSON Polygon or MultiPolygon replacing the stored geometry"
+    )
+    edit_method: EditMethod | None = Field(
+        default=None,
+        description="How the new geometry was made; defaults to vertex_edit when geometry is sent",
     )
     created_by: str | None = None
 
