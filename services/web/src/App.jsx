@@ -79,6 +79,8 @@ export default function App() {
   const [tab, setTab] = useState("outline");
   const [visibility, setVisibility] = useState(() => stored("visibility", defaultVisibility));
   const [showLabels, setShowLabels] = useState(true);
+  const [showCorners, setShowCorners] = useState(true);
+  const [lookFor, setLookFor] = useState("");
   const [widths, setWidths] = useState(() => stored("widths", { left: 280, right: 340 }));
   const [filters, setFilters] = useState({ origin: "all", minScore: 0, jobId: null });
   const [suggestionId, setSuggestionId] = useState(null);
@@ -193,7 +195,7 @@ export default function App() {
       edit_iou: record.edit_iou,
       hasOriginal: Boolean(record.original_geometry),
     });
-    setDraftTool("corners");
+    // the editing tool stays as the user left it (e.g. Refine keeps refining)
     if (record.label && record.label !== "unlabeled") setLabel(record.label);
   }, [frame]);
 
@@ -226,10 +228,35 @@ export default function App() {
     await refresh();
   }, [modelReady, run, imageId, label, report, openFromRecord, refresh]);
 
-  const onBox = useCallback((extent) => {
-    segment({ box: boxToApi(extent, frame.pointToApi), boxExtent: extent, points: [],
-              cleanup: DEFAULT_CLEANUP });
-  }, [segment, frame]);
+  const onBox = useCallback(async (extent) => {
+    const box = boxToApi(extent, frame.pointToApi);
+    const text = lookFor.trim();
+    if (!text) {
+      segment({ box, boxExtent: extent, points: [], cleanup: DEFAULT_CLEANUP });
+      return;
+    }
+    // look for a named thing inside the box: best match to edit, rest to review
+    if (!modelReady) {
+      setMessage("The model is not ready yet; see the status at the top right.");
+      return;
+    }
+    const result = await run(`Looking for “${text}” in the box…`, () =>
+      api.findSimilar({ imageId, text, region: box, cleanup: DEFAULT_CLEANUP })
+    );
+    if (!result) return;
+    if (!result.instances.length) {
+      setMessage(`No “${text}” found inside the box. Try another name, or leave Look for empty.`);
+      return;
+    }
+    const [best, ...rest] = [...result.instances].sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+    const record = await api.getAnnotation(best.annotation_id).catch(report);
+    if (!record) return;
+    openFromRecord(record, "model", { box, boxExtent: extent });
+    await refresh();
+    setMessage(rest.length
+      ? `Found ${result.instances.length}; editing the best. The other ${rest.length} are on the Suggestions tab.`
+      : `Found 1 “${text}”.`);
+  }, [frame, lookFor, segment, modelReady, run, imageId, report, openFromRecord, refresh]);
 
   const onPoint = useCallback((coordinate, { exclude }) => {
     const [x, y] = frame.pointToApi(coordinate);
@@ -617,6 +644,7 @@ export default function App() {
       else if (draft) {
         if ((event.ctrlKey || event.metaKey) && key === "z") { event.preventDefault(); setDraft(undo(draft)); }
         else if (event.key === "Delete" || event.key === "Backspace") deleteCorner();
+        else if (key === "v") setShowCorners((v) => !v);
         else if (key === "e") setDraftTool("corners");
         else if (key === "x") setDraftTool("erase");
         else if (key === "a") setDraftTool("add");
@@ -665,7 +693,8 @@ export default function App() {
           <>
             <CompletePanel imageLabels={imageLabels} allLabels={labels} onToggle={toggleComplete} />
             <LayersPanel visibility={visibility} onChange={setVisibility}
-                         showLabels={showLabels} onShowLabels={setShowLabels} />
+                         showLabels={showLabels} onShowLabels={setShowLabels}
+                         showCorners={showCorners} onShowCorners={setShowCorners} />
           </>
         )}
         <LabelsPanel labels={labels} hiddenLabels={visibility.hiddenLabels}
@@ -698,6 +727,7 @@ export default function App() {
             onHoleSelect={onHoleSelect}
             onDraftShape={onDraftShape}
             highlight={highlight}
+            showCorners={showCorners}
           />
         ) : (
           <p className="muted center">Pick an image on the left, or press ? for help.</p>
@@ -737,6 +767,8 @@ export default function App() {
                 removingCount={removing.length} onStraighten={straightenSelection}
                 onFlip={() => setDraft((d) => d && { ...d, flipSide: !d.flipSide })}
                 onSimplify={simplifyDraft} onRemoveHole={removeSelectedHole}
+                lookFor={lookFor} onLookFor={setLookFor}
+                showCorners={showCorners} onShowCorners={setShowCorners}
               />
             )}
             {tab === "suggestions" && (

@@ -80,9 +80,11 @@ const HOLE_FILL = new Fill({ color: "#e5484d40" });
 // Edges and corners are drawn separately so corners read as handles.
 // highlight: {selected, rangeEnd} corner coordinates, `removing` = corners
 // Straighten would remove (orange), `hole` = ring of a selected hole.
-export function draftStyles(highlight = {}) {
+// With showCorners off only the outline is drawn, to judge it against the image.
+export function draftStyles(highlight = {}, showCorners = true) {
   return (feature) => {
     const geometry = feature.get("json");
+    if (!showCorners) return [DRAFT_EDGE];
     const styles = [
       DRAFT_EDGE,
       new Style({

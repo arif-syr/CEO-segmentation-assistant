@@ -19,6 +19,7 @@ export default function OutlinePanel({
   label, onLabel, labels,
   onFillHoles, onSmoothing, onUndo, onDeleteCorner, onSave, onCancel, onRemove, onDelete,
   removingCount, onStraighten, onFlip, onSimplify, onRemoveHole,
+  lookFor, onLookFor, showCorners, onShowCorners,
 }) {
   if (!draft) {
     return (
@@ -37,6 +38,18 @@ export default function OutlinePanel({
             </button>
           ))}
         </div>
+        {mode === "box" && (
+          <label className="field" title="Leave empty to outline the main object in the box">
+            Look for (optional)
+            <input value={lookFor} onChange={(e) => onLookFor(e.target.value)}
+                   placeholder="e.g. pepper field" />
+            <span className="muted small">
+              {lookFor.trim()
+                ? `SAM finds every “${lookFor.trim()}” inside the box; the best opens for editing, the rest become suggestions.`
+                : "Empty: SAM outlines the main object in the box."}
+            </span>
+          </label>
+        )}
         {!modelReady && (mode === "box" || mode === "click") && (
           <p className="warn small">The model is still loading; Box and Click work once the
             status at the top says ready.</p>
@@ -94,6 +107,10 @@ export default function OutlinePanel({
         {!modelReady && <p className="warn small">Refine needs the model; it is still loading.</p>}
         <div className="row">
           <button onClick={onUndo} disabled={!draft.history.length} title="Ctrl+Z">Undo</button>
+          <button className={showCorners ? "" : "active"} onClick={() => onShowCorners(!showCorners)}
+                  title="Hide the corner dots to see the outline against the image (shortcut: V)">
+            {showCorners ? "Hide corners" : "Show corners"}
+          </button>
           <button onClick={onDeleteCorner} disabled={!draft.selectedVertex || draft.rangeEnd}
                   title="Delete key">Delete corner</button>
           {draft.selectedHole && (

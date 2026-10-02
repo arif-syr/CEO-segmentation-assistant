@@ -134,7 +134,12 @@ class ConceptSegmentRequest(BaseModel):
     text: str | None = None
     exemplars: list[ExemplarRef] = Field(default_factory=list)
     coord_space: Literal["pixel", "image"] = Field(
-        default="pixel", description="Coordinate space of raw exemplar boxes"
+        default="pixel", description="Coordinate space of raw exemplar boxes and region"
+    )
+    region: list[float] | None = Field(
+        default=None, min_length=4, max_length=4,
+        description="[xmin, ymin, xmax, ymax]: search only inside this box, at full "
+        "resolution; results are clipped to it",
     )
     cleanup: CleanupOptions = Field(default_factory=CleanupOptions)
 

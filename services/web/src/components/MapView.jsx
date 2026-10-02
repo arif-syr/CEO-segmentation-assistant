@@ -63,6 +63,7 @@ export default function MapView({
   draft = null,
   draftTool = "corners",
   highlight = {},
+  showCorners = true,
   mode = "pan",
   selectedSuggestionId = null,
   focus = null,
@@ -216,7 +217,7 @@ export default function MapView({
     const feature = featureFrom(draft.geometry);
     feature.set("json", draft.geometry);
     s.draft.addFeature(feature);
-    layers.current.draft.setStyle(draftStyles(highlight));
+    layers.current.draft.setStyle(draftStyles(highlight, showCorners));
     s.marks.addFeatures(
       draft.points.map((p) => new Feature({ geometry: new Point(p.mapCoordinate),
                                             include: p.label === 1 }))
@@ -226,7 +227,7 @@ export default function MapView({
       box.setStyle(BOX_STYLE);
       s.marks.addFeature(box);
     }
-  }, [draft, highlight]);
+  }, [draft, highlight, showCorners]);
 
   // erase / add: draw a shape to cut out of, or merge into, the draft
   useEffect(() => {

@@ -52,7 +52,8 @@ export const api = {
   createAnnotation: (body) => request("/annotations", { method: "POST", body }),
 
   // text and/or accepted outlines used as examples -> every similar object
-  findSimilar: ({ imageId, text, exampleIds = [], cleanup }) =>
+  // region [xmin, ymin, xmax, ymax] in image coordinates: search only there
+  findSimilar: ({ imageId, text, exampleIds = [], cleanup, region = null }) =>
     request("/segment/concept", {
       method: "POST",
       body: {
@@ -60,6 +61,8 @@ export const api = {
         text: text || null,
         exemplars: exampleIds.map((id) => ({ annotation_id: id })),
         cleanup,
+        region,
+        coord_space: "image",
       },
     }),
 

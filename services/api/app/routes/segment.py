@@ -65,6 +65,34 @@ async def _get_image_or_404(request: Request, image_id: uuid.UUID):
     return image
 
 
+async def _cut_out(state, image, box: list[float]):
+    """A full-resolution cut-out around a pixel box, for SAM to look at instead
+    of the whole image shrunk to ~1000 px. Returns (image record for the
+    cut-out, [col_off, row_off, w, h])."""
+    try:
+        crop = crop_window(box, image.width, image.height)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    x0, y0, w, h = crop
+    suffix = ".tif" if image.kind == "geotiff" else ".png"
+    crop_uri = await asyncio.to_thread(
+        write_crop, image.source_uri, image.kind, crop,
+        state.settings.crops_dir() / f"{image.image_id}_{x0}_{y0}_{w}_{h}{suffix}",
+    )
+    return dataclasses.replace(image, source_uri=crop_uri, width=w, height=h), crop
+
+
+async def _back_to_image(raw, image, crop, box):
+    """Model outline from a cut-out -> image coordinates, clipped to the box.
+    None if nothing is inside the box."""
+    if not image.crs:  # pixel-space outlines come back relative to the cut-out
+        raw = as_multipolygon(translate_geometry(raw, crop[0], crop[1]))
+    clipped = await asyncio.to_thread(
+        clip_to_pixel_box, raw, box, image.source_uri, bool(image.crs)
+    )
+    return as_multipolygon(clipped) if clipped else None
+
+
 def _coord_space_of(image) -> str:
     return "crs" if image.crs else "pixel"
 
@@ -134,17 +162,8 @@ async def segment_interactive(
     model_image, crop = image, None
     model_points, model_box = points_xy, box
     if box is not None:
-        try:
-            crop = crop_window(box, image.width, image.height)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc))
-        x0, y0, w, h = crop
-        suffix = ".tif" if image.kind == "geotiff" else ".png"
-        crop_uri = await asyncio.to_thread(
-            write_crop, image.source_uri, image.kind, crop,
-            state.settings.crops_dir() / f"{image.image_id}_{x0}_{y0}_{w}_{h}{suffix}",
-        )
-        model_image = dataclasses.replace(image, source_uri=crop_uri, width=w, height=h)
+        model_image, crop = await _cut_out(state, image, box)
+        x0, y0 = crop[0], crop[1]
         model_points = [(x - x0, y - y0) for x, y in points_xy]
         model_box = [box[0] - x0, box[1] - y0, box[2] - x0, box[3] - y0]
     # a previous result can only guide the model if it was made on the same cut-out
@@ -187,11 +206,7 @@ async def segment_interactive(
 
     raw = as_multipolygon(result.geometry)
     if crop is not None:
-        if not image.crs:  # pixel-space outlines come back relative to the cut-out
-            raw = as_multipolygon(translate_geometry(raw, crop[0], crop[1]))
-        raw = await asyncio.to_thread(
-            clip_to_pixel_box, raw, box, image.source_uri, bool(image.crs)
-        )
+        raw = await _back_to_image(raw, image, crop, box)
         if raw is None:
             raise HTTPException(status_code=422, detail="nothing was found inside the box")
     pixel = await asyncio.to_thread(image_pixel_size, image)
@@ -295,9 +310,24 @@ async def segment_concept(
 
     exemplar_boxes, fallback_label = await _resolve_exemplars(request, body, image)
 
+    # With a region, SAM searches only a full-resolution cut-out of it.
+    model_image, crop, region = image, None, None
+    if body.region is not None:
+        region = body.region
+        if body.coord_space == "image":
+            region = await asyncio.to_thread(
+                image_box_to_pixel, body.region, image.source_uri, bool(image.crs)
+            )
+        model_image, crop = await _cut_out(state, image, region)
+        exemplar_boxes = [
+            dataclasses.replace(e, box=(e.box[0] - crop[0], e.box[1] - crop[1],
+                                        e.box[2] - crop[0], e.box[3] - crop[1]))
+            for e in exemplar_boxes
+        ]
+
     async with state.gpu_lock:
         results = await asyncio.to_thread(
-            state.backend.predict_concept, image, body.text, exemplar_boxes or None
+            state.backend.predict_concept, model_image, body.text, exemplar_boxes or None
         )
 
     # label priority: explicit text > label of an exemplar annotation > marker
@@ -324,11 +354,17 @@ async def segment_concept(
     }
 
     prompt["cleanup"] = cleanup_record(body.cleanup.fill_holes, body.cleanup.smoothing)
+    prompt["region"] = region
+    prompt["crop"] = crop
     pixel = await asyncio.to_thread(image_pixel_size, image)
 
     instances: list[ConceptInstance] = []
     for result in results:
         raw = as_multipolygon(result.geometry)
+        if crop is not None:
+            raw = await _back_to_image(raw, image, crop, region)
+            if raw is None:
+                continue  # found, but outside the region
         cleaned = clean_outline(raw, pixel, body.cleanup.fill_holes, body.cleanup.smoothing)
         record = AnnotationRecord(
             annotation_id=uuid.uuid4(),

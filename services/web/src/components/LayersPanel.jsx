@@ -5,7 +5,8 @@ const LAYERS = [
   ["areas", "Labeled areas", "Rectangles marked on the Areas tab"],
 ];
 
-export default function LayersPanel({ visibility, onChange, showLabels, onShowLabels }) {
+export default function LayersPanel({ visibility, onChange, showLabels, onShowLabels,
+                                      showCorners, onShowCorners }) {
   return (
     <section>
       <h2>Show on map</h2>
@@ -19,6 +20,10 @@ export default function LayersPanel({ visibility, onChange, showLabels, onShowLa
       <label className="check" title="Write each outline's label on the map">
         <input type="checkbox" checked={showLabels} onChange={(e) => onShowLabels(e.target.checked)} />
         Label names
+      </label>
+      <label className="check" title="Corner dots on the outline being edited (shortcut: V)">
+        <input type="checkbox" checked={showCorners} onChange={(e) => onShowCorners(e.target.checked)} />
+        Corner dots while editing
       </label>
     </section>
   );

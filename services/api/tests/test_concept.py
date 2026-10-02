@@ -21,13 +21,10 @@ def test_text_prompt_returns_and_persists_all_instances(client, repo, backend, g
     assert response.status_code == 200, response.text
     instances = response.json()["instances"]
     assert len(instances) == 2
-    assert backend.concept_calls == [
-        {
-            "image_id": uuid.UUID(geotiff_image["image_id"]),
-            "text": "agricultural field",
-            "exemplars": None,
-        }
-    ]
+    (call,) = backend.concept_calls
+    assert call["image_id"] == uuid.UUID(geotiff_image["image_id"])
+    assert call["text"] == "agricultural field"
+    assert call["exemplars"] is None
 
     for instance in instances:
         assert instance["label"] == "agricultural field"

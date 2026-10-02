@@ -82,3 +82,21 @@ def test_geotiff_cut_out_keeps_georeferencing(client, backend, geotiff_image):
         assert crop.crs.to_string() == "EPSG:32633"
         # fixture origin (500000, 4649776), 10 m pixels; crop starts at pixel (8, 8)
         assert (crop.transform.c, crop.transform.f) == (500080, 4649696)
+
+
+def test_look_for_text_inside_a_region(client, backend, big_png):
+    # the mock finds squares at x 10-30 and 50-70, y 10-30 (cut-out pixels).
+    # Region [40, 0, 140, 60] gives a cut-out starting at (8, 0), so in image
+    # pixels they sit at x 18-38 (outside the region) and 58-78 (inside).
+    backend.concept_instance_count = 2
+    response = client.post(
+        "/segment/concept",
+        json={"image_id": big_png["image_id"], "text": "pepper field",
+              "region": [40, 0, 140, 60]},
+    )
+    assert response.status_code == 200, response.text
+    call = backend.concept_calls[-1]
+    assert call["size"] == (164, 92) and call["text"] == "pepper field"
+    (instance,) = response.json()["instances"]
+    bounds = shape(instance["polygon"]["geometry"]).bounds
+    assert bounds == (58, 10, 78, 30)

@@ -118,7 +118,8 @@ docker compose up -d web            # map UI: http://localhost:8081
 ### Using the map UI
 Open http://localhost:8081 and press **?** for the full guide. In short:
 pick an image, look around with **Pan / select** (click any outline to open
-it), mark one object with **Box** (drag a rectangle around it) or **Click**,
+it), mark one object with **Box** (drag a rectangle around it; optionally type what
+to look for, e.g. "pepper field") or **Click**,
 adjust the outline, type or pick a label, and **Save**. Tick the label under
 "Complete for this image" once every one of them is outlined.
 
@@ -153,6 +154,9 @@ annotation's id or a raw pixel box, positive or negative. Exemplar prompting
 goes through `Sam3Processor.add_geometric_prompt` in the vendored repo
 (samgeo's own wrapper is text-only). Requires the `meta` samgeo backend (the
 default).
+
+A `region` on `/segment/concept` searches only inside that box, at full
+resolution, and clips results to it (the map UI's Box tool with "Look for").
 
 A `box` on `/segment/interactive` limits SAM to that rectangle: the API cuts
 out the box plus a margin at full resolution (cached in `data/crops/`), runs

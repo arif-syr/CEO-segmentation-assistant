@@ -258,7 +258,8 @@ class MockBackend(Backend):
 
     def predict_concept(self, image, text, exemplars=None) -> list[InstanceResult]:
         self.concept_calls.append(
-            {"image_id": image.image_id, "text": text, "exemplars": exemplars}
+            {"image_id": image.image_id, "text": text, "exemplars": exemplars,
+             "source_uri": image.source_uri, "size": (image.width, image.height)}
         )
         return [
             InstanceResult(geometry=square_geometry(x0=10 + 40 * i), score=0.8 - 0.1 * i)

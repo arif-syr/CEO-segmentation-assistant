@@ -5,6 +5,7 @@ const SHORTCUTS = [
   ["3", "Click: click an object; SAM outlines it"],
   ["4", "Draw: draw an outline by hand (double-click to finish)"],
   ["5", "Area: drag a rectangle to mark a labeled area (Areas tab)"],
+  ["V", "While editing: hide / show the corner dots"],
   ["E", "While editing: edit corners"],
   ["Shift+click", "Select a second corner; the stretch between them turns orange"],
   ["S", "Straighten: replace the orange corners with a straight line"],
@@ -35,7 +36,9 @@ export default function HelpDialog({ onClose }) {
           <li><b>Look around</b> with <b>Pan / select</b> (drag to move, scroll to zoom);
             click any outline to open it.</li>
           <li><b>Mark one object.</b> Use <b>Box</b> (best for small fields or blurry
-            imagery), <b>Click</b>, or <b>Draw</b> on the Outline tab.</li>
+            imagery), <b>Click</b>, or <b>Draw</b> on the Outline tab. With Box you can type
+            what to <b>look for</b> (e.g. "pepper field"): SAM then finds every one inside the
+            box; the best opens for editing and the rest become suggestions.</li>
           <li><b>Adjust the outline.</b> Corners are white dots: drag one to move it, click an
             edge to add one, click one and press Delete to remove it. To flatten a wobbly edge
             or cut off a wrong lobe, click the corner on one side, Shift+click the corner on
