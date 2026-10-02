@@ -194,6 +194,12 @@ public Earth Search catalog (no account). Current presets:
 Each area also has a town, water and some forest, so all four
 proof-of-concept labels appear.
 
+**First observation (2026-10-01, Mekong scene, plain SAM-3):** finding by
+name works for "water" and "river" but returns nothing for "field" or
+"building", on the whole scene or inside a box. Outlining by box or click
+does work on fields. So at 10 m, use Box (no Look for) for fields; naming
+them is a fine-tuning target.
+
 Meeting context: Karen wants to know whether SAM-3 can find fields in
 Sentinel imagery, for rural Southeast Asia and Brazil where fields are long
 and narrow (00:12:31 to 00:14:58). Chris suggested making images sharper with
