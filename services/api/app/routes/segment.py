@@ -107,14 +107,12 @@ async def segment_interactive(
             raise HTTPException(
                 status_code=422, detail="prior annotation belongs to a different image"
             )
-        if not prior.logits_uri:
-            raise HTTPException(
-                status_code=422,
-                detail="prior annotation has no stored logits to refine from",
-            )
-        import numpy as np
+        # Outlines from find similar, sweeps or hand drawing have no saved
+        # logits; refining them then simply uses the new clicks and box.
+        if prior.logits_uri:
+            import numpy as np
 
-        mask_input = await asyncio.to_thread(np.load, prior.logits_uri)
+            mask_input = await asyncio.to_thread(np.load, prior.logits_uri)
 
     # Map clicks arrive in the image's own CRS; the model works in pixels.
     points_xy = [(p.x, p.y) for p in body.points]

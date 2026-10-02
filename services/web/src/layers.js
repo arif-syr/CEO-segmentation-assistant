@@ -17,10 +17,12 @@ export function isSuggestion(properties) {
 }
 
 // features to draw on the saved and suggestion layers (never the draft,
-// which has its own editable layer)
-export function visibleFeatures(collection, visibility, draftId) {
+// which has its own editable layer, nor an outline it is replacing).
+// `skipIds` is one id or a list.
+export function visibleFeatures(collection, visibility, skipIds) {
   const hidden = new Set(visibility.hiddenLabels);
-  const shown = (f) => f.id !== draftId && !hidden.has(f.properties.label);
+  const skip = new Set([].concat(skipIds ?? []));
+  const shown = (f) => !skip.has(f.id) && !hidden.has(f.properties.label);
   const features = collection?.features ?? [];
   return {
     saved: visibility.saved ? features.filter((f) => isSaved(f.properties) && shown(f)) : [],

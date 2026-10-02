@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   boxToApi, cornerCount, cornersBetween, deleteVertex, edit, extentOf, holeAt, holeCount,
-  nearestVertex, newDraft, removeHole, simplify, straighten, undo,
+  nearestVertex, newDraft, removeHole, simplify, simplifyTo, straighten, undo,
   vertexAt, vertices,
 } from "./draft.js";
 
@@ -125,5 +125,24 @@ describe("holes", () => {
     expect(holeAt(withHole, [5, 5])).toEqual([0, 1]);
     expect(holeAt(withHole, [1, 1])).toBe(null);
     expect(holeCount(removeHole(withHole, [0, 1]))).toBe(0);
+  });
+});
+
+describe("simplifyTo", () => {
+  it("is reversible: 4 px then 1 px then off", () => {
+    const d = newDraft({ annotationId: "a", geometry: wobbly, kind: "model", label: "x" });
+    const coarse = simplifyTo(d, 4, 4);
+    expect(cornerCount(coarse.geometry)).toBe(4);
+    const fine = simplifyTo(coarse, 1, 0.1);
+    expect(cornerCount(fine.geometry)).toBe(cornerCount(wobbly));
+    expect(simplifyTo(fine, 0, 0).geometry).toBe(wobbly);
+    expect(fine.simplifyLevel).toBe(1);
+  });
+
+  it("a later edit becomes the new starting point", () => {
+    const d = simplifyTo(newDraft({ annotationId: "a", geometry: wobbly, kind: "model", label: "x" }), 4, 4);
+    const edited = edit(d, withHole);
+    expect(edited.simplifyBase).toBe(null);
+    expect(simplifyTo(edited, 0, 0).geometry).toBe(withHole);
   });
 });

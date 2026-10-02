@@ -46,8 +46,6 @@ export default function OutlinePanel({
   }
 
   const fromModel = Boolean(draftInfo?.hasOriginal);
-  // refining a saved outline would create a second one; edit its corners instead
-  const canRefine = fromModel && draft.kind !== "saved";
   return (
     <section>
       <p className="explain">
@@ -78,7 +76,7 @@ export default function OutlinePanel({
                   onClick={() => onDraftTool("add")}
                   title="Draw a shape over a missing part; it is added (shortcut: A)">Add</button>
           <button className={draftTool === "refine" ? "active" : ""}
-                  onClick={() => onDraftTool("refine")} disabled={!canRefine || !modelReady}
+                  onClick={() => onDraftTool("refine")} disabled={!modelReady}
                   title="Click inside to include, Alt+click to exclude; SAM redraws (shortcut: F)">
             Refine with clicks
           </button>
@@ -89,8 +87,11 @@ export default function OutlinePanel({
         )}
         {draftTool === "refine" && (
           <p className="muted small">Click to include an area, Alt+click to exclude one. SAM
-            redraws the outline (your corner edits are replaced).</p>
+            redraws the outline (your corner edits are replaced).
+            {draft.kind === "saved" && " When you save, the new outline replaces the saved one."}
+          </p>
         )}
+        {!modelReady && <p className="warn small">Refine needs the model; it is still loading.</p>}
         <div className="row">
           <button onClick={onUndo} disabled={!draft.history.length} title="Ctrl+Z">Undo</button>
           <button onClick={onDeleteCorner} disabled={!draft.selectedVertex || draft.rangeEnd}
@@ -111,11 +112,16 @@ export default function OutlinePanel({
           </div>
         )}
         <div className="row">
-          <span className="muted small grow-left">Simplify: drop corners within</span>
-          {[1, 2, 4].map((px) => (
-            <button key={px} className="small-button" onClick={() => onSimplify(px)}
-                    title={`Remove corners that are within ${px} pixel(s) of a straight line`}>
-              {px} px
+          <span className="muted small grow-left"
+                title="Drop corners that are nearly in line. Always computed from the shape before simplifying, so you can go back.">
+            Simplify
+          </span>
+          {[0, 1, 2, 4].map((px) => (
+            <button key={px}
+                    className={`small-button ${draft.simplifyLevel === px ? "active" : ""}`}
+                    onClick={() => onSimplify(px)}
+                    title={px ? `Drop corners within ${px} pixel(s) of a straight line` : "No simplifying"}>
+              {px ? `${px} px` : "off"}
             </button>
           ))}
         </div>

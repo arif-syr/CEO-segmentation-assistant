@@ -34,3 +34,10 @@ describe("labelColor", () => {
     expect(labelColor("field")).toMatch(/^#/);
   });
 });
+
+describe("skipping", () => {
+  it("hides several ids (the draft and the outline it replaces)", () => {
+    const v = visibleFeatures(fc, defaultVisibility, ["a", "draft"]);
+    expect(v.saved.map((x) => x.id)).toEqual(["d"]);
+  });
+});

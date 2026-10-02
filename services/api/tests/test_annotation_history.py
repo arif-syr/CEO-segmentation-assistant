@@ -130,3 +130,18 @@ def test_delete_for_good_removes_row_and_mask_file(client, png_image):
 def test_images_report_pixel_size(geotiff_image, png_image):
     assert geotiff_image["pixel_size"] == 10
     assert png_image["pixel_size"] == 1
+
+
+def test_refining_a_suggestion_without_logits_uses_just_the_clicks(client, backend, png_image):
+    suggestion = client.post(
+        "/segment/concept", json={"image_id": png_image["image_id"], "text": "field"}
+    ).json()["instances"][0]
+    response = client.post(
+        "/segment/interactive",
+        json={"image_id": png_image["image_id"], "points": [{"x": 5, "y": 5, "label": 1}],
+              "prior_annotation_id": suggestion["annotation_id"]},
+    )
+    assert response.status_code == 200, response.text
+    assert backend.interactive_calls[-1]["mask_input"] is None
+    retired = client.get(f"/annotations/{suggestion['annotation_id']}").json()
+    assert retired["status"] == "rejected"

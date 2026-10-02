@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api.js";
 import {
   NO_SELECTION, boxToApi, cornerCount, cornersBetween, deleteVertex, edit, extentOf, newDraft,
-  removeHole, ringAt, simplify, straighten, undo, vertexAt,
+  removeHole, ringAt, simplifyTo, straighten, undo, vertexAt,
 } from "./draft.js";
 import { combine } from "./shapes.js";
 import { imageFrame } from "./frame.js";
@@ -105,9 +105,9 @@ export default function App() {
     () => visibleFeatures(
       annotations,
       { ...visibility, suggestions: visibility.suggestions || tab === "suggestions" },
-      draft?.annotationId
+      [draft?.annotationId, draft?.replaces].filter(Boolean)
     ),
-    [annotations, visibility, tab, draft?.annotationId]
+    [annotations, visibility, tab, draft?.annotationId, draft?.replaces]
   );
   const queue = useMemo(
     () => reviewQueue(annotations, filters).filter((id) => id !== draft?.annotationId),
@@ -206,7 +206,7 @@ export default function App() {
   }, [run, openFromRecord, frame]);
 
   // run SAM (box and/or clicks) and open the result as the draft
-  const segment = useCallback(async ({ box, points, priorId, boxExtent, cleanup }) => {
+  const segment = useCallback(async ({ box, points, priorId, boxExtent, cleanup, replaces = null }) => {
     if (!modelReady) {
       setMessage("The model is not ready yet; see the status at the top right.");
       return;
@@ -222,7 +222,7 @@ export default function App() {
     if (!created) return;
     const record = await api.getAnnotation(created.annotation_id).catch(report);
     if (!record) return;
-    openFromRecord(record, "model", { box, boxExtent, points });
+    openFromRecord(record, "model", { box, boxExtent, points, replaces });
     await refresh();
   }, [modelReady, run, imageId, label, report, openFromRecord, refresh]);
 
@@ -236,8 +236,21 @@ export default function App() {
     const point = { x, y, label: exclude ? 0 : 1, mapCoordinate: coordinate };
     if (draft) {
       if (draft.dirty && !window.confirm("Refining redraws the outline; your corner edits will be replaced. Continue?")) return;
-      segment({ box: draft.box, boxExtent: draft.boxExtent, points: [...draft.points, point],
-                priorId: draft.annotationId, cleanup: draft.cleanup });
+      // an opened outline has no box yet: give SAM the area around it, so it
+      // looks at that area at full detail
+      let { box, boxExtent } = draft;
+      if (!box) {
+        const [x0, y0, x1, y1] = extentOf(draft.geometry);
+        const pad = 0.25 * Math.max(x1 - x0, y1 - y0);
+        boxExtent = [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
+        box = boxToApi(boxExtent, frame.pointToApi);
+      }
+      segment({
+        box, boxExtent, points: [...draft.points, point], priorId: draft.annotationId,
+        cleanup: draft.cleanup,
+        // refining a saved or hand-drawn outline replaces it when saved
+        replaces: draft.kind === "saved" ? draft.annotationId : draft.replaces,
+      });
     } else {
       segment({ box: null, points: [point], cleanup: DEFAULT_CLEANUP });
     }
@@ -292,16 +305,14 @@ export default function App() {
   }, [draft]);
 
   const simplifyDraft = useCallback((pixels) => {
-    if (!draft) return;
+    if (!draft || pixels === draft.simplifyLevel) return;
     const pixel = frame.georeferenced ? (image?.pixel_size ?? 1) : 1;
-    const geometry = simplify(draft.geometry, pixels * pixel);
-    const removed = cornerCount(draft.geometry) - cornerCount(geometry);
-    if (!removed) {
-      setMessage(`No corners within ${pixels} px of a straight line.`);
-      return;
-    }
-    setDraft(edit(draft, geometry));
-    setMessage(`Removed ${removed} corner(s).`);
+    const next = simplifyTo(draft, pixels, pixels * pixel);
+    setDraft(next);
+    const base = cornerCount(next.simplifyBase);
+    setMessage(pixels
+      ? `Simplified: ${base} → ${cornerCount(next.geometry)} corners.`
+      : `Simplify off: ${base} corners.`);
   }, [draft, frame, image]);
 
   const removeSelectedHole = useCallback(() => {
@@ -342,7 +353,7 @@ export default function App() {
     );
     if (!record) return;
     openFromRecord(record, draft.kind, {
-      box: draft.box, boxExtent: draft.boxExtent, points: draft.points,
+      box: draft.box, boxExtent: draft.boxExtent, points: draft.points, replaces: draft.replaces,
     });
     await refresh();
   }, [draft, run, openFromRecord, refresh]);
@@ -359,7 +370,12 @@ export default function App() {
       fields.geometry = frame.toApi(draft.geometry);
       fields.edit_method = "vertex_edit";
     }
-    const saved = await run("Saving…", () => api.updateAnnotation(draft.annotationId, fields));
+    const saved = await run("Saving…", async () => {
+      const result = await api.updateAnnotation(draft.annotationId, fields);
+      // a refined outline takes the place of the one it was refined from
+      if (draft.replaces) await api.updateAnnotation(draft.replaces, { status: "rejected" });
+      return result;
+    });
     if (!saved) return;
     closeDraft();
     await refresh();
@@ -605,7 +621,7 @@ export default function App() {
         else if (key === "x") setDraftTool("erase");
         else if (key === "a") setDraftTool("add");
         else if (key === "s") straightenSelection();
-        else if (key === "f" && draftInfo?.hasOriginal && draft.kind !== "saved") setDraftTool("refine");
+        else if (key === "f" && modelReady) setDraftTool("refine");
         else if (key === "h" && draftInfo?.hasOriginal) reclean({ ...draft.cleanup, fill_holes: !draft.cleanup.fill_holes });
       } else if (MODE_KEYS[event.key]) chooseMode(MODE_KEYS[event.key]);
       else if (tab === "suggestions") {
@@ -617,7 +633,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [help, draft, draftInfo, tab, label, save, cancel, deleteCorner, reclean, chooseMode,
+  }, [help, draft, draftInfo, modelReady, tab, label, save, cancel, deleteCorner, reclean, chooseMode,
       step, reviewSuggestion, straightenSelection]);
 
   // --- layout ----------------------------------------------------------------

@@ -6,7 +6,8 @@
 // MultiPolygon in map coordinates.
 
 export function newDraft({ annotationId, geometry, kind, label, box = null, points = [],
-                           cleanup = { fill_holes: false, smoothing: "off" } }) {
+                           cleanup = { fill_holes: false, smoothing: "off" }, boxExtent = null,
+                           replaces = null }) {
   return {
     annotationId,
     kind, // "model" (new, unsaved), "saved" (an accepted outline), "suggestion"
@@ -19,8 +20,12 @@ export function newDraft({ annotationId, geometry, kind, label, box = null, poin
     flipSide: false,
     selectedHole: null, // [polygon, ring] of a selected hole
     box, // the box prompt in API coordinates, reused by refinement clicks
+    boxExtent, // the same box in map coordinates, for drawing it
     points, // refinement clicks so far: [{x, y, label, mapCoordinate}]
     cleanup,
+    replaces, // a saved outline this one replaces when saved (after refining it)
+    simplifyBase: null, // the shape before simplifying, so levels stay reversible
+    simplifyLevel: 0,
   };
 }
 
@@ -30,8 +35,18 @@ export function edit(draft, geometry) {
     history: [...draft.history, draft.geometry],
     geometry,
     dirty: true,
+    simplifyBase: null,
+    simplifyLevel: 0,
     ...NO_SELECTION,
   };
+}
+
+// Simplify to a level (0 = off), always from the shape as it was before any
+// simplifying, so going from 4 px back to 1 px restores the corners.
+export function simplifyTo(draft, level, tolerance) {
+  const base = draft.simplifyBase ?? draft.geometry;
+  const geometry = level ? simplify(base, tolerance) : base;
+  return { ...edit(draft, geometry), simplifyBase: base, simplifyLevel: level };
 }
 
 export const NO_SELECTION = { selectedVertex: null, rangeEnd: null, flipSide: false,
@@ -45,6 +60,8 @@ export function undo(draft) {
     geometry: draft.history[draft.history.length - 1],
     history,
     dirty: history.length > 0,
+    simplifyBase: null,
+    simplifyLevel: 0,
     ...NO_SELECTION,
   };
 }
