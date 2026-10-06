@@ -204,7 +204,8 @@ export default function App() {
     if (!record) return;
     openFromRecord(record, kind);
     setTab("outline");
-    setFocus({ extent: extentOf(frame.toMap(asMulti(record.geometry))), nonce: Date.now() });
+    setFocus({ extent: extentOf(frame.toMap(asMulti(record.geometry))), imageId: record.image_id,
+               nonce: Date.now() });
   }, [run, openFromRecord, frame]);
 
   // run SAM (box and/or clicks) and open the result as the draft
@@ -452,8 +453,8 @@ export default function App() {
 
   const showSuggestion = useCallback((id) => {
     setSuggestionId(id);
-    if (id) setFocus({ id, layer: "suggestions", nonce: Date.now() });
-  }, []);
+    if (id) setFocus({ id, layer: "suggestions", imageId, nonce: Date.now() });
+  }, [imageId]);
 
   const step = useCallback(
     (direction) => showSuggestion(nextId(queue, suggestionId, direction)),
@@ -562,7 +563,7 @@ export default function App() {
 
   const zoomArea = useCallback((area) => {
     selectImage(area.image_id);
-    setFocus({ id: area.area_id, layer: "areas", nonce: Date.now() });
+    setFocus({ id: area.area_id, layer: "areas", imageId: area.image_id, nonce: Date.now() });
   }, [selectImage]);
 
   const actOnArea = useCallback(async (area, action) => {

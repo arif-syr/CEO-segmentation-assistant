@@ -18,7 +18,7 @@
 //   refine  click to include (Alt+click to exclude) and let SAM redo it
 //   erase   draw a shape; it is cut out of the outline
 //   add     draw a shape; it is merged into the outline
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import Collection from "ol/Collection.js";
 import Feature from "ol/Feature.js";
 import Map from "ol/Map.js";
@@ -87,6 +87,9 @@ export default function MapView({
     marks: new VectorSource(),
   });
   const layers = useRef({});
+  // which image the current view belongs to, and which zoom request was done
+  const [viewImageId, setViewImageId] = useState(null);
+  const appliedFocus = useRef(null);
   // latest props for map listeners
   const live = useRef({});
   live.current = { mode, draft, draftTool, onPick, onPoint, onVertexSelect, onHoleSelect, frame };
@@ -155,6 +158,7 @@ export default function MapView({
         const view = new View({ projection: frame.projection });
         map.setView(view);
         view.fit(viewOptions.extent);
+        setViewImageId(image.image_id);
       });
     } else {
       layer = new ImageLayer({
@@ -168,6 +172,7 @@ export default function MapView({
       const view = new View({ projection: frame.projection });
       map.setView(view);
       view.fit(frame.extent);
+      setViewImageId(image.image_id);
     }
     map.getLayers().insertAt(0, layer);
     return () => {
@@ -278,17 +283,21 @@ export default function MapView({
     return () => map.removeInteraction(draw);
   }, [mode, frame, draft, onBox, onDraw, onDrawArea]);
 
-  // zoom to an outline or area on request
+  // zoom to an outline or area on request: each request once, only on the
+  // image it was made for, once that image's view and features are loaded
+  // (re-applying old requests on every reload sent the view off the image)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !(focus?.id || focus?.extent)) return;
+    if (!map || !focus || appliedFocus.current === focus.nonce) return;
+    if (focus.imageId !== image?.image_id || viewImageId !== image?.image_id) return;
     const source = sources.current[focus.layer ?? "saved"] ?? sources.current.saved;
     const feature = focus.id ? source.getFeatureById(focus.id) : null;
     const extent = focus.extent ?? feature?.getGeometry().getExtent();
-    if (!extent) return;
+    if (!extent) return; // the feature may not be loaded yet
     const size = Math.max(getWidth(extent), getHeight(extent)) || 1;
     map.getView().fit(buffer(extent, size * 0.6), { duration: 250 });
-  }, [focus, saved, suggestions, areas]);
+    appliedFocus.current = focus.nonce;
+  }, [focus, saved, suggestions, areas, image, viewImageId]);
 
   const cursor = draft ? (draftTool === "corners" ? "default" : "crosshair")
     : ["box", "click", "draw", "area"].includes(mode) ? "crosshair" : "default";
