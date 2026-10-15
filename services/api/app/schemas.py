@@ -142,6 +142,15 @@ class ConceptSegmentRequest(BaseModel):
         "resolution; results are clipped to it",
     )
     cleanup: CleanupOptions = Field(default_factory=CleanupOptions)
+    min_score: float | None = Field(
+        default=None, ge=0, le=1,
+        description="lowest match score to keep; settings concept.min_score if omitted",
+    )
+    skip_existing: bool = Field(
+        default=False,
+        description="leave out matches that repeat an outline already on the image "
+        "(overlap score 0.5 or more), including the exemplars themselves",
+    )
 
     @model_validator(mode="after")
     def _needs_text_or_exemplars(self) -> "ConceptSegmentRequest":
@@ -184,6 +193,7 @@ class ConceptInstance(BaseModel):
 
 class ConceptSegmentResponse(BaseModel):
     instances: list[ConceptInstance]
+    skipped_existing: int = 0
 
 
 class JobCreatedResponse(BaseModel):
@@ -369,6 +379,25 @@ class LabelRenameResponse(BaseModel):
 
 class DeletedResponse(BaseModel):
     deleted: int
+
+
+class AnnotationBulkRequest(BaseModel):
+    annotation_ids: list[UUID] = Field(min_length=1, max_length=10000)
+    action: Literal["accept", "reject", "delete"]
+    label: str | None = Field(
+        default=None, min_length=1, description="accept only: save under this label"
+    )
+
+
+class AnnotationBulkResponse(BaseModel):
+    changed: int
+    missing: int = Field(description="ids that no longer exist")
+
+
+class ImageResetResponse(BaseModel):
+    annotations: int
+    areas: int
+    labels: int
 
 
 class HealthResponse(BaseModel):

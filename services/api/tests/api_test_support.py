@@ -111,6 +111,19 @@ class InMemoryRepository(Repository):
             del self.annotations[annotation.annotation_id]
         return len(doomed)
 
+    async def clear_image(self, image_id: uuid.UUID) -> dict[str, int]:
+        counts = {}
+        for key, rows in (("annotations", self.annotations), ("areas", self.areas)):
+            doomed = [k for k, r in rows.items() if r.image_id == image_id]
+            for k in doomed:
+                del rows[k]
+            counts[key] = len(doomed)
+        doomed = [k for k in self.image_labels if k[0] == image_id]
+        for k in doomed:
+            del self.image_labels[k]
+        counts["labels"] = len(doomed)
+        return counts
+
     async def add_area(self, record: LabeledAreaRecord) -> LabeledAreaRecord:
         record = copy.deepcopy(record)
         record.created_at = record.created_at or datetime.now(timezone.utc)
@@ -256,9 +269,10 @@ class MockBackend(Backend):
             logits=np.full((1, 256, 256), 0.5 if refined else 0.25, dtype=np.float32),
         )
 
-    def predict_concept(self, image, text, exemplars=None) -> list[InstanceResult]:
+    def predict_concept(self, image, text, exemplars=None, min_score=None) -> list[InstanceResult]:
         self.concept_calls.append(
             {"image_id": image.image_id, "text": text, "exemplars": exemplars,
+             "min_score": min_score,
              "source_uri": image.source_uri, "size": (image.width, image.height)}
         )
         return [

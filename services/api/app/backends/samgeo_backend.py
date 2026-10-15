@@ -181,24 +181,35 @@ class SamGeoBackend(Backend):
         image: "ImageRecord",
         text: str | None,
         exemplars: list["ExemplarBox"] | None = None,
+        min_score: float | None = None,
     ) -> list[InstanceResult]:
         import numpy as np
 
+        if min_score is None:
+            min_score = self._settings.concept.get("min_score") or 0.0
         sam = self._require_sam()
         with self._lock:
             self._set_image(image)
-            if exemplars:
-                masks, scores = self._concept_with_exemplars(sam, image, text, exemplars)
-            else:
-                # generate_masks populates sam.masks / sam.scores as numpy
-                # arrays (its return value is not the mask list — verified in
-                # samgeo3.py).
-                sam.generate_masks(prompt=text, quiet=True)
-                masks, scores = sam.masks, sam.scores
+            # SAM-3 drops every match below its own threshold (0.5 by default)
+            # before returning; lower it for this call only, so sweeps keep theirs.
+            # (samgeo's set_confidence_threshold() without a state wipes the
+            # stored image state, so set it on the wrapper and processor directly.)
+            previous = sam.confidence_threshold
+            self._set_threshold(sam, min_score)
+            try:
+                if exemplars:
+                    masks, scores = self._concept_with_exemplars(sam, image, text, exemplars)
+                else:
+                    # generate_masks populates sam.masks / sam.scores as numpy
+                    # arrays (its return value is not the mask list — verified
+                    # in samgeo3.py).
+                    sam.generate_masks(prompt=text, quiet=True)
+                    masks, scores = sam.masks, sam.scores
+            finally:
+                self._set_threshold(sam, previous)
 
         transform = self._transform_for(image)
         results: list[InstanceResult] = []
-        min_score = self._settings.concept.get("min_score") or 0.0
         for i in range(len(masks)):
             score = float(scores[i]) if scores is not None and len(scores) > i else None
             if score is not None and score < min_score:
@@ -208,6 +219,12 @@ class SamGeoBackend(Backend):
                 continue
             results.append(InstanceResult(geometry=geometry, score=score))
         return results
+
+    @staticmethod
+    def _set_threshold(sam, value: float) -> None:
+        sam.confidence_threshold = value
+        if getattr(sam, "backend", "meta") == "meta":
+            sam.processor.confidence_threshold = value
 
     def _concept_with_exemplars(self, sam, image, text, exemplars):
         """Exemplar (and optional text) concept segmentation.

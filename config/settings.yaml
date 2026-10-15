@@ -26,8 +26,9 @@ interactive:
   multimask_output: true
 
 concept:
-  # /segment/concept score floor; instances below this are not persisted.
-  min_score: 0.0
+  # /segment/concept: lowest match score kept, unless a request sets its own.
+  # SAM-3's built-in 0.5 hides most matches for an exemplar on satellite images.
+  min_score: 0.3
 
 # Fine-tune options (backend local/slurm, split fractions, LoRA r/alpha/dropout)
 # are seg-finetune CLI flags, not settings here. See README and

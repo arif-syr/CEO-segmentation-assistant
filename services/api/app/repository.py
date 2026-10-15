@@ -167,6 +167,11 @@ class Repository(ABC):
         annotations a human accepted or rejected — those are decisions."""
 
     @abstractmethod
+    async def clear_image(self, image_id: uuid.UUID) -> dict[str, int]:
+        """Delete every outline, labeled area and complete-label mark on one
+        image (the image itself stays). Returns how many of each went."""
+
+    @abstractmethod
     async def add_area(self, record: LabeledAreaRecord) -> LabeledAreaRecord: ...
 
     @abstractmethod
@@ -241,8 +246,8 @@ _ANNOTATION_COLS = (
     "ST_AsGeoJSON(original_geom, 9, 0)::text AS original_json, edit_method, edit_iou"
 )
 
-# GeoJSON text -> stored geometry with the image's SRID (image_srid() comes
-# from migration 002). `{p}` is the parameter holding the GeoJSON text and
+# GeoJSON text -> stored geometry with the image's SRID (image_srid() is
+# defined in 001_schema.sql). `{p}` is the parameter holding the GeoJSON text and
 # `{image}` the expression for the image id.
 _GEOM_SQL = (
     "CASE WHEN {p}::text IS NULL THEN NULL ELSE "
@@ -495,6 +500,16 @@ class PostgresRepository(Repository):
         )
         # asyncpg returns a command tag like "DELETE 371"
         return int(result.split()[-1]) if result else 0
+
+    async def clear_image(self, image_id: uuid.UUID) -> dict[str, int]:
+        pool = self._require_pool()
+        counts = {}
+        async with pool.acquire() as conn, conn.transaction():
+            for key, table in (("annotations", "annotations"), ("areas", "labeled_areas"),
+                               ("labels", "image_labels")):
+                result = await conn.execute(f"DELETE FROM {table} WHERE image_id = $1", image_id)
+                counts[key] = int(result.split()[-1])
+        return counts
 
     # -- labeled areas ----------------------------------------------------
 

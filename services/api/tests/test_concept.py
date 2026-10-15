@@ -173,3 +173,19 @@ def test_unknown_image_404(client, missing_uuid):
         "/segment/concept", json={"image_id": missing_uuid, "text": "field"}
     )
     assert response.status_code == 404
+
+
+def test_min_score_passes_through(client, backend, geotiff_image):
+    client.post("/segment/concept",
+                json={"image_id": geotiff_image["image_id"], "text": "field", "min_score": 0.2})
+    assert backend.concept_calls[0]["min_score"] == 0.2
+
+
+def test_skip_existing_leaves_out_repeats(client, repo, geotiff_image):
+    body = {"image_id": geotiff_image["image_id"], "text": "field", "skip_existing": True}
+    first = client.post("/segment/concept", json=body).json()
+    again = client.post("/segment/concept", json=body).json()
+
+    assert len(first["instances"]) == 2 and first["skipped_existing"] == 0
+    assert again["instances"] == [] and again["skipped_existing"] == 2
+    assert len(repo.annotations) == 2

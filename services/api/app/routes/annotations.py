@@ -21,6 +21,8 @@ from ..geo import WGS84, polygon_iou, reproject_geometry
 from ..repository import AnnotationRecord, as_multipolygon
 from ..outline import clean_outline, cleanup_record, image_pixel_size
 from ..schemas import (
+    AnnotationBulkRequest,
+    AnnotationBulkResponse,
     AnnotationCreateRequest,
     CleanupOptions,
     AnnotationResponse,
@@ -267,3 +269,27 @@ async def delete_annotation(annotation_id: uuid.UUID, request: Request) -> Respo
     if existing.logits_uri:
         await asyncio.to_thread(Path(existing.logits_uri).unlink, True)
     return Response(status_code=204)
+
+
+@router.post("/bulk", response_model=AnnotationBulkResponse)
+async def bulk_annotations(body: AnnotationBulkRequest, request: Request) -> AnnotationBulkResponse:
+    """Accept, reject or delete many outlines at once (Table, Suggestions and
+    Sweep tabs). Accept can set one label on all of them."""
+    repo = request.app.state.repo
+    changed = missing = 0
+    for annotation_id in dict.fromkeys(body.annotation_ids):
+        existing = await repo.get_annotation(annotation_id)
+        if existing is None:
+            missing += 1
+            continue
+        if body.action == "delete":
+            await repo.delete_annotation(annotation_id)
+            if existing.logits_uri:
+                await asyncio.to_thread(Path(existing.logits_uri).unlink, True)
+        else:
+            fields = {"status": "accepted" if body.action == "accept" else "rejected"}
+            if body.action == "accept" and body.label:
+                fields["label"] = body.label
+            await repo.update_annotation(annotation_id, fields)
+        changed += 1
+    return AnnotationBulkResponse(changed=changed, missing=missing)

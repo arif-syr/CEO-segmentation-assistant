@@ -67,8 +67,10 @@ class Backend(ABC):
         image: "ImageRecord",
         text: str | None,
         exemplars: list[ExemplarBox] | None = None,
+        min_score: float | None = None,
     ) -> list[InstanceResult]:
-        """Text and/or box exemplars → every matching instance (PCS head).
+        """Text and/or box exemplars → every matching instance (PCS head)
+        scoring at least `min_score` (settings `concept.min_score` if None).
 
         Exemplar support was confirmed by the spike on the vendored repo:
         samgeo's own wrapper is text-only, but the underlying

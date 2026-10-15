@@ -32,6 +32,7 @@ from ..geo import (
     crop_window,
     image_box_to_pixel,
     image_to_pixel,
+    polygon_iou,
     translate_geometry,
     write_crop,
 )
@@ -327,8 +328,14 @@ async def segment_concept(
 
     async with state.gpu_lock:
         results = await asyncio.to_thread(
-            state.backend.predict_concept, model_image, body.text, exemplar_boxes or None
+            state.backend.predict_concept, model_image, body.text, exemplar_boxes or None,
+            body.min_score,
         )
+    existing = []
+    if body.skip_existing:
+        existing = [a.geometry for a in await state.repo.list_annotations(image_id=image.image_id)
+                    if a.geometry]
+    skipped = 0
 
     # label priority: explicit text > label of an exemplar annotation > marker
     label = body.text or fallback_label or "exemplar_match"
@@ -366,6 +373,9 @@ async def segment_concept(
             if raw is None:
                 continue  # found, but outside the region
         cleaned = clean_outline(raw, pixel, body.cleanup.fill_holes, body.cleanup.smoothing)
+        if existing and any(polygon_iou(cleaned or raw, other) >= 0.5 for other in existing):
+            skipped += 1
+            continue
         record = AnnotationRecord(
             annotation_id=uuid.uuid4(),
             image_id=image.image_id,
@@ -385,7 +395,7 @@ async def segment_concept(
                 score=result.score,
             )
         )
-    return ConceptSegmentResponse(instances=instances)
+    return ConceptSegmentResponse(instances=instances, skipped_existing=skipped)
 
 
 @router.post("/tiled", response_model=JobCreatedResponse, status_code=202)

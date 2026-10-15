@@ -11,6 +11,7 @@ from ..imaging import infer_kind, inspect_image
 from ..repository import IMAGE_PROVENANCE_FIELDS
 from ..schemas import (
     ImageRegisterRequest,
+    ImageResetResponse,
     ImageResponse,
     ImageScanResponse,
     ImageUpdateRequest,
@@ -171,6 +172,20 @@ async def update_image(
     fields = body.model_dump(exclude_unset=True)
     record = await repo.update_image(image_id, fields)
     return _to_response(record)
+
+
+@router.post("/{image_id}/reset", response_model=ImageResetResponse)
+async def reset_image(image_id: uuid.UUID, request: Request) -> ImageResetResponse:
+    """Start over on an image: delete all its outlines (with their saved mask
+    files), labeled areas and complete-label marks. The image stays."""
+    repo = request.app.state.repo
+    if await repo.get_image(image_id) is None:
+        raise HTTPException(status_code=404, detail="image not found")
+    logits = [a.logits_uri for a in await repo.list_annotations(image_id=image_id) if a.logits_uri]
+    counts = await repo.clear_image(image_id)
+    for uri in logits:
+        await asyncio.to_thread(Path(uri).unlink, True)
+    return ImageResetResponse(**counts)
 
 
 # one builder per image at a time; a second request waits for the first
