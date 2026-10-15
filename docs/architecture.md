@@ -115,11 +115,18 @@ an exemplar reference (an accepted annotation's id) to its bounding box in
 pixels, normalizes it to the 0–1 range the processor expects, and passes it
 through. Negative exemplars ("not things like this") are supported too.
 
+SAM-3 drops every match scoring below its own cut-off (0.5) before
+returning. On satellite images the example itself scores about 0.95 and
+other matches 0.3 to 0.5, so the backend lowers the cut-off for each search
+to `min_score` (default `concept.min_score`, 0.3) and restores it after.
+The map UI also asks the API to skip matches that repeat an outline already
+on the image, including the example.
+
 ## 4. The database, in plain words
 
-Schema file: `services/storage/init/001_init.sql` (first boot only); later
-changes are numbered files in `services/storage/migrations/`, applied by the
-API at startup (`services/api/app/migrations.py`). Four core tables:
+Schema: numbered files in `services/storage/migrations/`, applied by the
+API at startup (`services/api/app/migrations.py`). `001_schema.sql` creates
+everything; later changes are new numbered files. The tables:
 
 - **images** — one row per registered image file: where it lives
   (`source_uri`), whether it's a `geotiff` or `png`, its coordinate system
@@ -258,14 +265,20 @@ UI's coordinate handling, draft editing (corners, undo), layer visibility and su
 
 Also run live (2026-10-01), through the map UI's nginx: image display copies
 with partial downloads, clicks sent in the image's own CRS,
-`/annotations/geojson`, labeled areas and the submit rule, and schema
-migrations 002-005 on an existing database. Box prompts on a Sentinel-2
+`/annotations/geojson`, labeled areas and the submit rule. Box prompts on a Sentinel-2
 scene (full-resolution cut-out, outline clipped to the box and cleaned from
 93 to 17 corners), re-cleaning with fill holes and smoothing, the
 complete-per-label rule, and label renaming.
 
-**Only unit-tested so far:** saving tiled-sweep results as annotations, the
-map UI in a browser, a training run, adapter extraction, held-out
+The map UI has been used in a real browser (Firefox) for every tool above.
+
+Also run live (2026-10-14): schema setup from `001_schema.sql` on an empty
+database; find similar with an example and the lower score cut-off (23 new
+matches on the Iowa scene, the example itself skipped); bulk reject and
+delete; starting over on an image.
+
+**Only unit-tested so far:** saving tiled-sweep results as annotations, a
+training run, adapter extraction, held-out
 evaluation, HF Hub publishing, and `SlurmBackend` against a real cluster.
 
 ## 8. Design decisions worth knowing (and why)

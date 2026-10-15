@@ -21,7 +21,7 @@ similar" all work against real imagery, with every proposal persisted to PostGIS
 | Interactive point prompts + logits refinement loop | Adapter extraction, held-out eval, HF Hub publish |
 | Text and exemplar `/segment/concept` | `SlurmBackend` against the real cluster ([docs/finetune-slurm.md](docs/finetune-slurm.md)) |
 | Full-scene tiled sweeps on GeoTIFF | CEO label import ([open-questions §A](docs/open-questions.md)) |
-| `PostgresRepository` against live PostGIS, incl. migrations 002-004 | Saving tiled-sweep results as annotations (unit-tested only) |
+| `PostgresRepository` against live PostGIS, incl. schema setup at startup | Saving tiled-sweep results as annotations (unit-tested only) |
 | Through the map UI's server (port 8081): image display, clicks in map coordinates, `/annotations/geojson`, labeled areas | |
 | Box prompts on Sentinel-2 (93 → 17 corners after cleaning), re-cleaning, complete-per-label, label rename (migration 005) | |
 
@@ -64,7 +64,7 @@ services/
   api/                   FastAPI: /healthz, /images, /segment/{interactive,concept,tiled},
                          /segment/jobs/{id}, /annotations, /annotations/geojson
                          (tests: services/api/tests)
-  storage/init/          PostGIS schema (images, annotations, training_runs, jobs)
+  storage/migrations/    PostGIS schema: 001_schema.sql, applied by the api at startup
   web/                   React + OpenLayers map UI on port 8081 (nginx; /api is
                          forwarded to the api). Dev: npm run dev, tests: npm test
   finetune/              seg-finetune CLI: export → train → status → extract →
@@ -108,8 +108,9 @@ cd services/web && npm ci && npm test   # map UI helpers
 
 ### 1. Storage + API + UI (GPU, HF_TOKEN)
 ```bash
-docker compose up -d storage        # schema auto-applies on first boot
-docker compose up -d api            # first start downloads gated weights (kept in the
+docker compose up -d storage
+docker compose up -d api            # creates the schema on first start;
+                                    # first start downloads gated weights (kept in the
                                     # hfcache volume afterwards); watch:
 curl localhost:8000/healthz         # {"status":"loading"} → {"status":"ready"}
 docker compose up -d web            # map UI: http://localhost:8081
@@ -120,8 +121,9 @@ Open http://localhost:8081 and press **?** for the full guide. In short:
 pick an image, look around with **Pan / select** (click any outline to open
 it), mark one object with **Box** (drag a rectangle around it; optionally type what
 to look for, e.g. "pepper field") or **Click**,
-adjust the outline, type or pick a label, and **Save**. Tick the label under
-"Complete for this image" once every one of them is outlined.
+adjust the outline, type or pick a label, and **Save**. On the **Review** tab,
+tick the label under "Complete for this image" once every one of them is
+outlined.
 
 Adjusting: drag the white corners, click an edge to add a corner, select a
 corner and press Delete. Shift+click a second corner and press **Straighten**
@@ -130,6 +132,10 @@ off a wrong lobe at its neck. Click inside a hole and press Delete to fill it.
 **Erase** / **Add** cut out or merge in a shape you draw; **Simplify** drops
 nearly-in-line corners. **Discard** / **Reject** keep a wrong outline as a
 training example; **Delete** removes it for good.
+
+The Table, Suggestions and Sweep tabs accept, reject or delete many outlines
+at once. "Start over on this image" (left) deletes everything outlined on
+the image. The theme button (top) switches between light and dark.
 
 ### Upgrading an existing database
 Schema changes are numbered files in `services/storage/migrations/`; the api
@@ -153,7 +159,10 @@ curl -X PUT localhost:8000/annotations/{id} -d '{"status":"accepted","label":"fi
 annotation's id or a raw pixel box, positive or negative. Exemplar prompting
 goes through `Sam3Processor.add_geometric_prompt` in the vendored repo
 (samgeo's own wrapper is text-only). Requires the `meta` samgeo backend (the
-default).
+default). Matches scoring below `min_score` are dropped (default
+`concept.min_score` in `config/settings.yaml`, 0.3; SAM-3's own default of
+0.5 usually leaves only the example itself). `skip_existing: true` leaves out
+matches that overlap an outline already on the image by 0.5 or more.
 
 A `region` on `/segment/concept` searches only inside that box, at full
 resolution, and clips results to it (the map UI's Box tool with "Look for").
@@ -172,6 +181,9 @@ it with new settings.
 
 `DELETE /annotations/{id}` removes an outline for good (with its saved mask
 file); setting `status: rejected` instead keeps it as a negative example.
+`POST /annotations/bulk` accepts (optionally under one label), rejects or
+deletes a list of outlines. `POST /images/{id}/reset` deletes all outlines,
+labeled areas and complete marks on one image; the image stays.
 
 `/segment/tiled` saves every polygon from a finished sweep as a `proposed`
 annotation tagged with the job id. `DELETE /segment/jobs/{id}/annotations`

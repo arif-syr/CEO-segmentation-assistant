@@ -200,6 +200,13 @@ name works for "water" and "river" but returns nothing for "field" or
 does work on fields. So at 10 m, use Box (no Look for) for fields; naming
 them is a fine-tuning target.
 
+**Find similar with an example (2026-10-14, Iowa scene, plain SAM-3):** with
+SAM-3's default 0.5 cut-off, an example field returned only itself (score
+0.96); the other fields score 0.3 to 0.5. At a 0.3 cut-off the example alone
+found 26 matches, the example plus "field" 23, the example plus "irrigated
+farmland" none. Unusual names lower the scores, so the map UI searches by
+example only unless asked to add the name.
+
 Meeting context: Karen wants to know whether SAM-3 can find fields in
 Sentinel imagery, for rural Southeast Asia and Brazil where fields are long
 and narrow (00:12:31 to 00:14:58). Chris suggested making images sharper with
