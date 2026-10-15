@@ -18,8 +18,8 @@ dependencies = [
 
 [project.optional-dependencies]
 # Runtime model stack. NOT needed for the test suite (the Backend layer is
-# mocked); needed only when actually serving inference. Pulls in torch and the
-# PyPI `sam3` package transitively.
+# mocked); needed only when actually serving inference. Pulls in torch; install
+# sam3 from vendor/sam3 first (the PyPI `sam3` name is an empty placeholder).
 ml = [
     "segment-geospatial[samgeo3]>=0.12",
 ]

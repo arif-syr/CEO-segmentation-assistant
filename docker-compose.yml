@@ -10,8 +10,6 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-segmentation}
     volumes:
       - pgdata:/var/lib/postgresql/data
-      # Init SQL runs only on first boot of an empty data dir, in filename order.
-      - ./services/storage/init:/docker-entrypoint-initdb.d:ro
     ports:
       - "127.0.0.1:5432:5432"
     healthcheck:

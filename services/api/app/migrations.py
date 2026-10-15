@@ -1,10 +1,10 @@
-"""Apply numbered schema changes to an existing database at startup.
+"""Build and upgrade the database schema at startup.
 
-`services/storage/init/` creates the first schema on an empty database.
-Every later change is a numbered file in `services/storage/migrations/`
-(`002_*.sql`, `003_*.sql`, ...). On connect, the API runs any file not yet
-listed in the `schema_migrations` table, in name order, each in its own
-transaction, so a fresh database and an upgraded one end up identical.
+The schema is a set of numbered files in `services/storage/migrations/`:
+`001_schema.sql` creates everything, later files (`002_*.sql`, ...) change
+it. On connect, the API runs any file not yet listed in the
+`schema_migrations` table, in name order, each in its own transaction, so a
+new database and an upgraded one end up identical.
 """
 
 from __future__ import annotations
