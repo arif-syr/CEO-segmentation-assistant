@@ -4,7 +4,7 @@ const SHORTCUTS = [
   ["2", "Box: drag a rectangle; SAM outlines the object inside"],
   ["3", "Click: click an object; SAM outlines it"],
   ["4", "Draw: draw an outline by hand (double-click to finish)"],
-  ["5", "Area: drag a rectangle to mark a labeled area (Areas tab)"],
+  ["5", "Area: drag a rectangle to mark a labeled area (Review tab)"],
   ["V", "While editing: hide / show the corner dots"],
   ["E", "While editing: edit corners"],
   ["Shift+click", "Select a second corner; the stretch between them turns orange"],
@@ -18,7 +18,7 @@ const SHORTCUTS = [
   ["Enter", "Save the outline with its label"],
   ["Esc", "Cancel / close the outline"],
   ["N / P", "Suggestions tab: next / previous suggestion"],
-  ["A / X", "Suggestions tab: accept / reject the current suggestion"],
+  ["A / X / D", "Suggestions tab: accept / reject / delete the current suggestion"],
   ["?", "Show this help"],
 ];
 
@@ -49,13 +49,16 @@ export default function HelpDialog({ onClose }) {
           <li><b>Label and save.</b> Type or pick a label and press Save (Enter). SAM's
             original outline is kept next to your version. Discard and Reject keep a wrong
             outline as a training example; Delete removes it for good.</li>
-          <li><b>Mark the image complete</b> for a label (left panel) once every one of them
+          <li><b>Mark the image complete</b> for a label (Review tab) once every one of them
             is outlined. Training only uses complete images.</li>
         </ol>
         <p className="muted small">Other tabs: <b>Suggestions</b> finds similar objects for you
-          to accept or reject one by one; <b>Sweep</b> searches the whole image for a label;
-          <b>Areas</b> marks rectangles that are fully outlined, for review; <b>Table</b> lists
-          every outline.</p>
+          to accept, reject or delete, one by one or all at once; <b>Sweep</b> searches the
+          whole image for a label; <b>Review</b> marks what is fully outlined, for the whole
+          image or a rectangle, and reviews those rectangles; <b>Table</b> lists every outline,
+          with bulk accept, reject and delete. Changing tabs returns the map to Pan / select.
+          “Start over on this image” (left) deletes everything outlined on it. Left sections
+          fold away by clicking their heading.</p>
         <h2>Shortcuts</h2>
         <table className="table">
           <tbody>

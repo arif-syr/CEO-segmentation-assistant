@@ -1,11 +1,13 @@
-// Suggestions: let SAM find objects like the current label (and optionally
-// like a saved outline), then go through them one at a time.
+// Suggestions: let SAM find objects like the current label or like a saved
+// outline, then go through them one at a time or all at once.
 import { ORIGINS } from "../review.js";
 
 export default function SuggestionsPanel({
-  label, exampleId, useExample, onUseExample, onFindSimilar, modelReady,
-  queue, currentIndex, filters, onFilters, onStep, onAccept, onReject, onEdit, onAcceptAll,
+  label, exampleId, search, onSearch, onFindSimilar, modelReady,
+  queue, currentIndex, filters, onFilters, onStep, onAccept, onReject, onDelete, onEdit, onBulk,
 }) {
+  const withExample = search.useExample && Boolean(exampleId);
+  const byName = !withExample || search.useName;
   return (
     <section>
       <p className="explain">
@@ -15,14 +17,31 @@ export default function SuggestionsPanel({
       </p>
       <h2>Find similar</h2>
       <div className="box">
-        <label className="check" title="Open a saved outline first (tool 1) to use it as the example">
-          <input type="checkbox" checked={useExample && Boolean(exampleId)}
-                 disabled={!exampleId} onChange={(e) => onUseExample(e.target.checked)} />
-          Also use the open saved outline as an example
+        <label className="check"
+               title="Open a saved outline first (Pan / select, click it) to use it as the example">
+          <input type="checkbox" checked={withExample}
+                 disabled={!exampleId} onChange={(e) => onSearch({ ...search, useExample: e.target.checked })} />
+          Look for things that look like the open saved outline
         </label>
-        <button className="primary" onClick={onFindSimilar}
+        {withExample && (
+          <label className="check"
+                 title="SAM also matches the label's name. Unusual names can make it find less.">
+            <input type="checkbox" checked={search.useName}
+                   onChange={(e) => onSearch({ ...search, useName: e.target.checked })} />
+            Also match the name “{label || "…"}”
+          </label>
+        )}
+        {!exampleId && (
+          <p className="muted small">Without an example, SAM searches by the label's name only.</p>
+        )}
+        <label className="check" title="Lower finds more, including more wrong ones">
+          Keep matches above {Math.round(search.minScore * 100)}%
+          <input type="range" min="0.05" max="0.9" step="0.05" value={search.minScore}
+                 onChange={(e) => onSearch({ ...search, minScore: Number(e.target.value) })} />
+        </label>
+        <button className="primary" onClick={() => onFindSimilar({ withExample, byName })}
                 disabled={!modelReady || !label.trim()}
-                title="Search this image for objects like the label (and example)">
+                title="Search the whole image. Outlines already on the image are not suggested again.">
           Find more “{label || "…"}”
         </button>
       </div>
@@ -67,10 +86,21 @@ export default function SuggestionsPanel({
                     title="Shortcut: X">Reject</button>
             <button onClick={onEdit} disabled={currentIndex < 0}
                     title="Open it on the Outline tab to fix the shape">Fix shape</button>
+            <button className="danger" onClick={onDelete} disabled={currentIndex < 0}
+                    title="Delete for good, not kept as an example (shortcut: D)">Delete</button>
           </div>
-          <button onClick={onAcceptAll} title="Accept every suggestion in this list">
-            Accept all {queue.length}
-          </button>
+          <p className="muted small">Every suggestion in this list ({queue.length}):</p>
+          <div className="row">
+            <button onClick={() => onBulk("accept")} title={`Accept all as “${label}”`}>
+              Accept all
+            </button>
+            <button onClick={() => onBulk("reject")} title="Reject all (kept as training examples)">
+              Reject all
+            </button>
+            <button className="danger" onClick={() => onBulk("delete")} title="Delete all for good">
+              Delete all
+            </button>
+          </div>
         </div>
       )}
     </section>

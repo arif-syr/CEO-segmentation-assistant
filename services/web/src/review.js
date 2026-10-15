@@ -40,15 +40,18 @@ export function nextId(queue, currentId, step = 1) {
   return queue[(index + step + queue.length) % queue.length];
 }
 
-// Sweeps that produced outlines on this image, with counts by status.
+// Sweeps that produced outlines on this image, with their outline ids by
+// status (`ids.proposed`, ...) and counts.
 export function sweepsIn(collection) {
   const sweeps = new Map();
   for (const f of collection?.features ?? []) {
     const id = f.properties.job_id;
     if (!id) continue;
     const entry = sweeps.get(id) ?? { jobId: id, label: f.properties.label,
-                                      proposed: 0, accepted: 0, rejected: 0 };
+                                      proposed: 0, accepted: 0, rejected: 0,
+                                      ids: { proposed: [], accepted: [], rejected: [] } };
     entry[f.properties.status] += 1;
+    entry.ids[f.properties.status].push(f.id);
     sweeps.set(id, entry);
   }
   return [...sweeps.values()];

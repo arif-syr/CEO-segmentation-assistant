@@ -4,7 +4,6 @@ import { labelColor } from "../layers.js";
 export default function LabelsPanel({ labels, hiddenLabels, onToggleLabel, onRename }) {
   return (
     <section>
-      <h2>Labels</h2>
       <p className="explain">Untick to hide a label on the map. Rename fixes a label
         everywhere; renaming onto an existing label merges them.</p>
       {labels.length === 0 && <p className="muted small">No labels yet.</p>}

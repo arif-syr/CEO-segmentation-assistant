@@ -11,6 +11,7 @@ import { defaultVisibility, toggleLabel, visibleFeatures } from "./layers.js";
 import { nextId, reviewQueue, sweepsIn } from "./review.js";
 import AreasPanel from "./components/AreasPanel.jsx";
 import CompletePanel from "./components/CompletePanel.jsx";
+import Fold from "./components/Fold.jsx";
 import HelpDialog from "./components/HelpDialog.jsx";
 import ImageList from "./components/ImageList.jsx";
 import LabelsPanel from "./components/LabelsPanel.jsx";
@@ -27,10 +28,14 @@ const TABS = {
   outline: ["Outline", "Outline one object at a time"],
   suggestions: ["Suggestions", "Find similar objects and review them one by one"],
   sweep: ["Sweep", "Search the whole image for one label"],
-  areas: ["Areas", "Mark rectangles that are fully outlined, for review"],
+  review: ["Review", "Mark what is fully outlined, and review labeled areas"],
   table: ["Table", "Every outline on this image"],
 };
 const DEFAULT_CLEANUP = { fill_holes: false, smoothing: "off" };
+// the tab each map tool belongs to
+const MODE_TABS = { box: "outline", click: "outline", draw: "outline", area: "review" };
+const DEFAULT_FOLDS = { images: true, layers: true, labels: true };
+const DEFAULT_SEARCH = { useExample: true, useName: false, minScore: 0.3 };
 
 function stored(key, fallback) {
   try {
@@ -84,12 +89,25 @@ export default function App() {
   const [widths, setWidths] = useState(() => stored("widths", { left: 280, right: 340 }));
   const [filters, setFilters] = useState({ origin: "all", minScore: 0, jobId: null });
   const [suggestionId, setSuggestionId] = useState(null);
-  const [useExample, setUseExample] = useState(true);
+  const [search, setSearch] = useState(DEFAULT_SEARCH);
+  const [folds, setFolds] = useState(() => stored("folds", DEFAULT_FOLDS));
+  const [theme, setTheme] = useState(() => {
+    try {
+      const saved = localStorage.getItem("theme");
+      if (saved === "light" || saved === "dark") return saved;
+    } catch { /* no storage */ }
+    return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  });
   const [focus, setFocus] = useState(null);
   const [job, setJob] = useState(null);
 
   useEffect(() => store("visibility", visibility), [visibility]);
   useEffect(() => store("widths", widths), [widths]);
+  useEffect(() => store("folds", folds), [folds]);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    store("theme", theme);
+  }, [theme]);
 
   const image = images.find((i) => i.image_id === imageId) ?? null;
   const frame = useMemo(() => {
@@ -139,6 +157,13 @@ export default function App() {
       setBusy(false);
     }
   }, [report]);
+
+  // changing tabs puts the map back to Pan / select, so a click on the map
+  // never runs a tool from a tab that is no longer showing
+  const switchTab = useCallback((value) => {
+    setMode("pan");
+    setTab(value);
+  }, []);
 
   const refreshImages = useCallback(() => api.listImages().then(setImages).catch(report), [report]);
 
@@ -203,10 +228,10 @@ export default function App() {
     const record = await run("Opening…", () => api.getAnnotation(id));
     if (!record) return;
     openFromRecord(record, kind);
-    setTab("outline");
+    switchTab("outline");
     setFocus({ extent: extentOf(frame.toMap(asMulti(record.geometry))), imageId: record.image_id,
                nonce: Date.now() });
-  }, [run, openFromRecord, frame]);
+  }, [run, openFromRecord, frame, switchTab]);
 
   // run SAM (box and/or clicks) and open the result as the draft
   const segment = useCallback(async ({ box, points, priorId, boxExtent, cleanup, replaces = null }) => {
@@ -449,6 +474,44 @@ export default function App() {
     setImageId(id);
   }, [imageId, draft]);
 
+  // accept / reject / delete many outlines; true when done
+  const bulkOutlines = useCallback(async (ids, action, acceptLabel = null) => {
+    if (!ids.length) return false;
+    const n = ids.length === 1 ? "1 outline" : `${ids.length} outlines`;
+    const question = {
+      accept: `Accept ${n}${acceptLabel ? ` as “${acceptLabel}”` : ""}?`,
+      reject: `Reject ${n}? They are kept as training examples.`,
+      delete: `Delete ${n} for good?`,
+    }[action];
+    if (!window.confirm(question)) return false;
+    const result = await run("Saving…", () => api.bulkAnnotations(ids, action, acceptLabel));
+    if (!result) return false;
+    if (draft && ids.includes(draft.annotationId) && action === "delete") closeDraft();
+    await refresh();
+    setMessage(`${{ accept: "Accepted", reject: "Rejected", delete: "Deleted" }[action]} ${result.changed}.`);
+    return true;
+  }, [run, draft, closeDraft, refresh]);
+
+  const resetImage = useCallback(async () => {
+    const outlines = annotations?.features.length ?? 0;
+    const complete = imageLabels.filter((l) => l.complete).length;
+    if (!window.confirm(
+      `Start over on ${imageNames[imageId]}? This deletes all ${outlines} outline(s), `
+      + `${areas.length} labeled area(s) and ${complete} complete mark(s) on it, for good. `
+      + "The image itself stays."
+    )) return;
+    const result = await run("Clearing…", () => api.resetImage(imageId));
+    if (!result) return;
+    try {
+      localStorage.removeItem(`sweep:${imageId}`);
+    } catch { /* no storage */ }
+    setJob(null);
+    closeDraft();
+    await Promise.all([refresh(), refreshImages()]);
+    setMessage(`Cleared ${result.annotations} outline(s), ${result.areas} area(s), `
+               + `${result.labels} label mark(s).`);
+  }, [annotations, imageLabels, areas, imageNames, imageId, run, closeDraft, refresh, refreshImages]);
+
   // --- suggestions -----------------------------------------------------------
 
   const showSuggestion = useCallback((id) => {
@@ -461,43 +524,38 @@ export default function App() {
     [queue, suggestionId, showSuggestion]
   );
 
+  // fields: what to save on the current suggestion, or null to delete it
   const reviewSuggestion = useCallback(async (fields) => {
     const index = queue.indexOf(suggestionId);
     if (index < 0) return;
     const rest = queue.filter((id) => id !== suggestionId);
     const following = rest[index] ?? rest[0] ?? null;
-    await run("Saving…", () => api.updateAnnotation(suggestionId, fields));
+    await run("Saving…", () => (fields
+      ? api.updateAnnotation(suggestionId, fields)
+      : api.deleteAnnotation(suggestionId)));
     await refresh();
     showSuggestion(following);
   }, [queue, suggestionId, run, refresh, showSuggestion]);
 
-  const acceptAll = useCallback(async () => {
-    if (!window.confirm(`Accept all ${queue.length} suggestions as “${label}”?`)) return;
-    await run(`Accepting ${queue.length}…`, async () => {
-      for (let i = 0; i < queue.length; i += 10) {
-        await Promise.all(queue.slice(i, i + 10).map((id) =>
-          api.updateAnnotation(id, { status: "accepted", label: label.trim() })
-        ));
-      }
-    });
-    await refresh();
-  }, [queue, label, run, refresh]);
-
   const exampleId = draft?.kind === "saved" ? draft.annotationId : null;
-  const findSimilar = useCallback(async () => {
+  const findSimilar = useCallback(async ({ withExample, byName }) => {
     const result = await run("Looking for similar objects…", () => api.findSimilar({
       imageId,
-      text: label.trim(),
-      exampleIds: useExample && exampleId ? [exampleId] : [],
+      text: byName ? label.trim() : null,
+      exampleIds: withExample ? [exampleId] : [],
       cleanup: DEFAULT_CLEANUP,
+      minScore: search.minScore,
+      skipExisting: true,
     }));
     if (!result) return;
     await refresh();
     setFilters({ origin: "similar", minScore: 0, jobId: null });
-    setMessage(`Found ${result.instances.length} suggestion(s).`);
+    const repeats = result.skipped_existing
+      ? ` ${result.skipped_existing} more matched outlines already on the image.` : "";
+    setMessage(`Found ${result.instances.length} new suggestion(s).${repeats}`);
     const best = [...result.instances].sort((a, b) => (b.score ?? 0) - (a.score ?? 0))[0];
     showSuggestion(best?.annotation_id ?? null);
-  }, [run, imageId, label, useExample, exampleId, refresh, showSuggestion]);
+  }, [run, imageId, label, exampleId, search.minScore, refresh, showSuggestion]);
 
   // --- sweeps ---------------------------------------------------------------
 
@@ -539,16 +597,9 @@ export default function App() {
   const reviewSweep = useCallback((jobId) => {
     const next = { origin: "sweep", minScore: 0, jobId };
     setFilters(next);
-    setTab("suggestions");
+    switchTab("suggestions");
     showSuggestion(reviewQueue(annotations, next)[0] ?? null);
-  }, [annotations, showSuggestion]);
-
-  const discardSweep = useCallback(async (sweep) => {
-    if (!window.confirm(`Discard ${sweep.proposed} unreviewed suggestions from this sweep?`)) return;
-    const result = await run("Discarding…", () => api.discardSweep(sweep.jobId));
-    if (result) setMessage(`Discarded ${result.deleted} suggestions.`);
-    await refresh();
-  }, [run, refresh]);
+  }, [annotations, showSuggestion, switchTab]);
 
   // --- areas, labels, images -------------------------------------------------
 
@@ -623,9 +674,10 @@ export default function App() {
     await refresh();
   }, [run, refresh]);
 
+  // a tool opens its own tab (Box, Click, Draw: Outline; Area: Review)
   const chooseMode = useCallback((value) => {
     setMode(value);
-    if (value === "area") setTab("areas");
+    if (MODE_TABS[value]) setTab(MODE_TABS[value]);
   }, []);
 
   // --- keyboard ----------------------------------------------------------------
@@ -658,6 +710,7 @@ export default function App() {
         else if (key === "p") step(-1);
         else if (key === "a") reviewSuggestion({ status: "accepted", label: label.trim() });
         else if (key === "x") reviewSuggestion({ status: "rejected" });
+        else if (key === "d") reviewSuggestion(null);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -682,25 +735,38 @@ export default function App() {
                 title="Whether SAM-3 is loaded and ready on the server">
             model: {health?.status ?? "…"}{health?.error ? ` (${health.error})` : ""}
           </span>
+          <button onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+                  title={`Switch to the ${theme === "dark" ? "light" : "dark"} theme`}>
+            {theme === "dark" ? "☀ Light" : "☾ Dark"}
+          </button>
           <button onClick={() => setHelp(true)} title="How to use this tool (shortcut: ?)">? Help</button>
         </div>
       </header>
 
       <aside className="left">
-        <h2>Images</h2>
-        <ImageList images={images} selectedId={imageId} onSelect={selectImage}
-                   onUpload={upload} onScan={scan} onSaveProvenance={saveProvenance} />
+        <Fold title="Images" open={folds.images} onToggle={(open) => setFolds((f) => ({ ...f, images: open }))}>
+          <ImageList images={images} selectedId={imageId} onSelect={selectImage}
+                     onUpload={upload} onScan={scan} onSaveProvenance={saveProvenance} />
+          {image && (
+            <button className="danger start-over" onClick={resetImage}
+                    title="Delete every outline, labeled area and complete mark on this image">
+              Start over on this image…
+            </button>
+          )}
+        </Fold>
         {image && (
-          <>
-            <CompletePanel imageLabels={imageLabels} allLabels={labels} onToggle={toggleComplete} />
+          <Fold title="Show on map" open={folds.layers}
+                onToggle={(open) => setFolds((f) => ({ ...f, layers: open }))}>
             <LayersPanel visibility={visibility} onChange={setVisibility}
                          showLabels={showLabels} onShowLabels={setShowLabels}
                          showCorners={showCorners} onShowCorners={setShowCorners} />
-          </>
+          </Fold>
         )}
-        <LabelsPanel labels={labels} hiddenLabels={visibility.hiddenLabels}
-                     onToggleLabel={(l) => setVisibility((v) => toggleLabel(v, l))}
-                     onRename={renameLabel} />
+        <Fold title="Labels" open={folds.labels} onToggle={(open) => setFolds((f) => ({ ...f, labels: open }))}>
+          <LabelsPanel labels={labels} hiddenLabels={visibility.hiddenLabels}
+                       onToggleLabel={(l) => setVisibility((v) => toggleLabel(v, l))}
+                       onRename={renameLabel} />
+        </Fold>
       </aside>
       <Splitter side="left" onDrag={dragLeft} />
 
@@ -742,7 +808,7 @@ export default function App() {
             <nav className="tabs">
               {Object.entries(TABS).map(([value, [text, hint]]) => (
                 <button key={value} className={tab === value ? "active" : ""} title={hint}
-                        onClick={() => setTab(value)}>
+                        onClick={() => switchTab(value)}>
                   {text}{value === "suggestions" && queue.length ? ` (${queue.length})` : ""}
                 </button>
               ))}
@@ -774,22 +840,26 @@ export default function App() {
             )}
             {tab === "suggestions" && (
               <SuggestionsPanel
-                label={label} exampleId={exampleId} useExample={useExample}
-                onUseExample={setUseExample} onFindSimilar={findSimilar} modelReady={modelReady}
+                label={label} exampleId={exampleId} search={search}
+                onSearch={setSearch} onFindSimilar={findSimilar} modelReady={modelReady}
                 queue={queue} currentIndex={queue.indexOf(suggestionId)}
                 filters={filters} onFilters={setFilters} onStep={step}
                 onAccept={() => reviewSuggestion({ status: "accepted", label: label.trim() })}
                 onReject={() => reviewSuggestion({ status: "rejected" })}
+                onDelete={() => reviewSuggestion(null)}
                 onEdit={() => suggestionId && openOutline(suggestionId, "suggestion")}
-                onAcceptAll={acceptAll}
+                onBulk={(action) => bulkOutlines(queue, action, action === "accept" ? label.trim() : null)}
               />
             )}
             {tab === "sweep" && (
               <SweepPanel image={image} label={label} modelReady={modelReady} job={job}
                           onStart={startSweep} sweeps={sweeps} onReview={reviewSweep}
-                          onDiscard={discardSweep} />
+                          onBulk={bulkOutlines} />
             )}
-            {tab === "areas" && (
+            {tab === "review" && (
+              <CompletePanel imageLabels={imageLabels} allLabels={labels} onToggle={toggleComplete} />
+            )}
+            {tab === "review" && (
               <AreasPanel label={label} mode={mode}
                           onDrawMode={() => chooseMode(mode === "area" ? "pan" : "area")}
                           areas={areas} waiting={waiting} imageNames={imageNames}
@@ -804,7 +874,8 @@ export default function App() {
                           onUpdate={updateOutline}
                           onDelete={(id) => deleteOutline(id).then((done) => {
                             if (done && draft?.annotationId === id) closeDraft();
-                          })} />
+                          })}
+                          onBulk={bulkOutlines} />
             )}
           </>
         )}

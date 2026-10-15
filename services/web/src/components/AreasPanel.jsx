@@ -66,8 +66,9 @@ export default function AreasPanel({
     <section>
       <p className="explain">
         For large images: mark a rectangle, outline every “{label || "…"}” inside it, and
-        submit it for review. A reviewer approves it or returns it with a note. Use
-        “Complete for this image” (left) instead when the whole image is done.
+        submit it for review. A reviewer approves it or returns it with a note. This does
+        not search for anything; it records that a region is finished. Use “Complete for
+        this image” (above) instead when the whole image is done.
       </p>
       <h2>Labeled areas</h2>
       <div className="box">

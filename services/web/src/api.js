@@ -44,16 +44,27 @@ export const api = {
     return request("/images/upload", { method: "POST", body: form });
   },
   updateImage: (id, fields) => request(`/images/${id}`, { method: "PUT", body: fields }),
+  // delete every outline, area and complete mark on one image; the image stays
+  resetImage: (id) => request(`/images/${id}/reset`, { method: "POST" }),
   displayUrl: (imageId) => `${BASE}/images/${imageId}/display`,
 
   annotationsGeojson: (imageId) =>
     request("/annotations/geojson", { query: { image_id: imageId, crs: "image" } }),
   updateAnnotation: (id, fields) => request(`/annotations/${id}`, { method: "PUT", body: fields }),
   createAnnotation: (body) => request("/annotations", { method: "POST", body }),
+  // action: accept | reject | delete; label (accept only) relabels them all
+  bulkAnnotations: (ids, action, label = null) =>
+    request("/annotations/bulk", {
+      method: "POST",
+      body: { annotation_ids: ids, action, label },
+    }),
 
   // text and/or accepted outlines used as examples -> every similar object
   // region [xmin, ymin, xmax, ymax] in image coordinates: search only there
-  findSimilar: ({ imageId, text, exampleIds = [], cleanup, region = null }) =>
+  // minScore: lowest match score kept; skipExisting: leave out repeats of
+  // outlines already on the image
+  findSimilar: ({ imageId, text, exampleIds = [], cleanup, region = null, minScore = null,
+                  skipExisting = false }) =>
     request("/segment/concept", {
       method: "POST",
       body: {
@@ -63,6 +74,8 @@ export const api = {
         cleanup,
         region,
         coord_space: "image",
+        min_score: minScore,
+        skip_existing: skipExisting,
       },
     }),
 
@@ -72,7 +85,6 @@ export const api = {
       body: { image_id: imageId, text, tile_size: tileSize, overlap },
     }),
   getJob: (jobId) => request(`/segment/jobs/${jobId}`),
-  discardSweep: (jobId) => request(`/segment/jobs/${jobId}/annotations`, { method: "DELETE" }),
 
   listAreas: ({ imageId, status } = {}) =>
     request("/areas", { query: { image_id: imageId, status } }),

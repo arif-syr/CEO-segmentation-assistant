@@ -2,6 +2,49 @@
 // image, tile by tile, without shrinking it. Results join the review queue.
 import { useState } from "react";
 
+import { pixelSizeText, tileCount } from "../imageInfo.js";
+
+// which of a sweep's outlines "Delete" removes
+const DELETE_WHICH = {
+  proposed: "unreviewed",
+  rejected: "rejected",
+  accepted: "accepted",
+  all: "all",
+};
+
+function SweepItem({ sweep, onReview, onBulk }) {
+  const [which, setWhich] = useState("proposed");
+  const doomed = which === "all"
+    ? [...sweep.ids.proposed, ...sweep.ids.accepted, ...sweep.ids.rejected]
+    : sweep.ids[which];
+  return (
+    <li className="box">
+      <div><b>{sweep.label}</b> <span className="muted small">{sweep.jobId.slice(0, 8)}</span></div>
+      <div className="small muted">
+        {sweep.proposed} to review · {sweep.accepted} accepted · {sweep.rejected} rejected
+      </div>
+      <div className="row">
+        <button onClick={() => onReview(sweep.jobId)} disabled={!sweep.proposed}>Review</button>
+        <button onClick={() => onBulk(sweep.ids.proposed, "accept")} disabled={!sweep.proposed}
+                title={`Accept every unreviewed outline as “${sweep.label}”`}>Accept all</button>
+        <button onClick={() => onBulk(sweep.ids.proposed, "reject")} disabled={!sweep.proposed}
+                title="Reject every unreviewed outline (kept as training examples)">Reject all</button>
+      </div>
+      <div className="row tight">
+        <button className="danger" onClick={() => onBulk(doomed, "delete")} disabled={!doomed.length}
+                title="Delete these outlines for good">
+          Delete {doomed.length}
+        </button>
+        <select value={which} onChange={(e) => setWhich(e.target.value)} title="Which outlines to delete">
+          {Object.entries(DELETE_WHICH).map(([value, text]) => (
+            <option key={value} value={value}>{text}</option>
+          ))}
+        </select>
+      </div>
+    </li>
+  );
+}
+
 export default function SweepPanel({
   image,
   label,
@@ -10,12 +53,14 @@ export default function SweepPanel({
   onStart,
   sweeps,
   onReview,
-  onDiscard,
+  onBulk,
 }) {
   const [tileSize, setTileSize] = useState(1024);
   const [overlap, setOverlap] = useState(128);
   const running = job && (job.status === "queued" || job.status === "running");
   const georeferenced = image.kind === "geotiff" && image.crs;
+  const pixel = pixelSizeText(image);
+  const tiles = tileCount(image.width, image.height, tileSize, overlap);
 
   return (
     <section>
@@ -26,6 +71,9 @@ export default function SweepPanel({
       </p>
       <h2>Sweep the whole image</h2>
       <div className="box">
+        <p className="small">
+          {image.width} × {image.height} px{pixel ? ` · ${pixel} per pixel` : ""}
+        </p>
         {!georeferenced ? (
           <p className="muted small">Sweeps need a georeferenced GeoTIFF.</p>
         ) : (
@@ -46,6 +94,7 @@ export default function SweepPanel({
                        onChange={(e) => setOverlap(Number(e.target.value))} />
               </label>
             </div>
+            {tiles && <p className="muted small">{tiles} tile{tiles === 1 ? "" : "s"}</p>}
             <button className="primary" disabled={!modelReady || !label || running}
                     onClick={() => onStart({ tileSize, overlap })}>
               {running ? "Sweep running…" : `Sweep for “${label}”`}
@@ -68,18 +117,7 @@ export default function SweepPanel({
       ) : (
         <ul className="plain">
           {sweeps.map((s) => (
-            <li key={s.jobId} className="box">
-              <div><b>{s.label}</b> <span className="muted small">{s.jobId.slice(0, 8)}</span></div>
-              <div className="small muted">
-                {s.proposed} to review · {s.accepted} accepted · {s.rejected} rejected
-              </div>
-              <div className="row">
-                <button onClick={() => onReview(s.jobId)} disabled={!s.proposed}>Review</button>
-                <button className="danger" onClick={() => onDiscard(s)} disabled={!s.proposed}>
-                  Discard unreviewed
-                </button>
-              </div>
-            </li>
+            <SweepItem key={s.jobId} sweep={s} onReview={onReview} onBulk={onBulk} />
           ))}
         </ul>
       )}

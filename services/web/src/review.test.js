@@ -53,7 +53,8 @@ describe("sweeps", () => {
   });
   it("lists sweeps with counts", () => {
     expect(sweepsIn(fc)).toEqual([
-      { jobId: "j1", label: undefined, proposed: 1, accepted: 0, rejected: 0 },
+      { jobId: "j1", label: undefined, proposed: 1, accepted: 0, rejected: 0,
+        ids: { proposed: ["sweep"], accepted: [], rejected: [] } },
     ]);
   });
 });

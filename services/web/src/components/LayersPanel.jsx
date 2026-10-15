@@ -2,14 +2,13 @@
 const LAYERS = [
   ["saved", "Saved outlines", "Outlines you have saved"],
   ["suggestions", "Suggestions", "Unreviewed outlines from Find similar and sweeps"],
-  ["areas", "Labeled areas", "Rectangles marked on the Areas tab"],
+  ["areas", "Labeled areas", "Rectangles marked on the Review tab"],
 ];
 
 export default function LayersPanel({ visibility, onChange, showLabels, onShowLabels,
                                       showCorners, onShowCorners }) {
   return (
     <section>
-      <h2>Show on map</h2>
       {LAYERS.map(([key, text, help]) => (
         <label key={key} className="check" title={help}>
           <input type="checkbox" checked={visibility[key]}
