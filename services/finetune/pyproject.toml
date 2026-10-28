@@ -6,6 +6,7 @@ requires-python = ">=3.11"
 # Core deps cover the dataset-export path (DB -> COCO folders), which runs and
 # is tested without any model stack.
 dependencies = [
+    "attrs>=23.2",  # affine 3 caches properties on attrs slotted classes
     "numpy>=1.26",
     "pyyaml>=6.0",
     "pillow>=10.0",
