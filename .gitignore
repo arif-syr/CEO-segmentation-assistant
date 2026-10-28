@@ -27,3 +27,6 @@ vendor/sam3/**/*.egg-info/
 
 # Local database dumps
 backups/
+
+docs/
+CLAUDE.md
