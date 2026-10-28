@@ -6,9 +6,6 @@ accepted or corrected mask is persisted as structured training data that later
 fine-tunes SAM-3 itself (LoRA adapters on a frozen backbone). The
 correction-and-persist loop is the point of the project, not a nice-to-have.
 
-Open questions and known gaps: [docs/open-questions.md](docs/open-questions.md).
-Stakeholder ask: [docs/wishlist.md](docs/wishlist.md).
-
 ## What works today
 
 The inference half is **running and proven**: SAM-3 weights load on the local GPU,
@@ -19,8 +16,8 @@ similar" all work against real imagery, with every proposal persisted to PostGIS
 |---|---|
 | SAM-3 weight load; `/healthz` ready contract | A training run (`seg-finetune train`) |
 | Interactive point prompts + logits refinement loop | Adapter extraction, held-out eval, HF Hub publish |
-| Text and exemplar `/segment/concept` | `SlurmBackend` against the real cluster ([docs/finetune-slurm.md](docs/finetune-slurm.md)) |
-| Full-scene tiled sweeps on GeoTIFF | CEO label import ([open-questions §A](docs/open-questions.md)) |
+| Text and exemplar `/segment/concept` | `SlurmBackend` against the real cluster |
+| Full-scene tiled sweeps on GeoTIFF | CEO label import |
 | `PostgresRepository` against live PostGIS, incl. schema setup at startup | Saving tiled-sweep results as annotations (unit-tested only) |
 | Through the map UI's server (port 8081): image display, clicks in map coordinates, `/annotations/geojson`, labeled areas | |
 | Box prompts on Sentinel-2 (93 → 17 corners after cleaning), re-cleaning, complete-per-label, label rename (migration 005) | |
@@ -69,9 +66,7 @@ services/
                          forwarded to the api). Dev: npm run dev, tests: npm test
   finetune/              seg-finetune CLI: export → train → status → extract →
                          evaluate → publish  (tests: services/finetune/tests)
-vendor/sam3/             pinned facebookresearch/sam3 checkout (see VENDORED.md)
-docs/                    architecture.md + SVG diagrams, open-questions.md,
-                         useful_notes.md, finetune-slurm.md, wishlist.md
+vendor/sam3/             git submodule: facebookresearch/sam3, pinned commit
 scripts/                 download_sentinel2.py: free Sentinel-2 test images
 data/                    runtime volume, mounted into api/ui/finetune at /data
   images/                source imagery — drop files here and they self-register
@@ -100,6 +95,8 @@ cd services/web && npm ci && npm test   # map UI helpers
 ## Running it for real — order, credentials, hardware
 
 ### 0. One-time prerequisites
+- Clone with `git clone --recursive`, or run `git submodule update --init`
+  after cloning, to fetch `vendor/sam3`.
 - **HF_TOKEN** with the accepted license for the gated
   [facebook/sam3](https://huggingface.co/facebook/sam3) weights → `.env`.
 - NVIDIA GPU + [NVIDIA container toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/)
@@ -231,9 +228,6 @@ in `config/settings.yaml` and restarting the api — checkpoint selection is
 config, not code. Do **not** serve an adapter whose `evaluate` output says
 `adapter_improves_mean_iou: false`.
 
-To train on the SLURM cluster instead (VPN required), see
-[docs/finetune-slurm.md](docs/finetune-slurm.md).
-
 ## Design notes worth knowing
 
 - **PNG vs GeoTIFF honesty:** PNGs register with `crs=NULL` (DB-enforced),
@@ -243,7 +237,7 @@ To train on the SLURM cluster instead (VPN required), see
   (`annotations.logits_uri`); `prior_annotation_id` feeds them back as SAM's
   `mask_input` with the correcting click.
 - **Vendored sam3, not PyPI:** the wheel lacks the training configs
-  (`vendor/sam3/VENDORED.md`). The LoRA integration never patches upstream —
+  (`vendor/sam3` is a submodule pinned to an upstream commit). The LoRA integration never patches upstream —
   it enters via Hydra `_target_: finetune.lora.build_sam3_lora_image_model`.
 - **Split hygiene:** export assigns unassigned annotations to train/val/test
   grouped *by image* (no scene leakage), writes assignments back to the DB so

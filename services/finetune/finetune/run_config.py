@@ -4,7 +4,7 @@
 (`initialize_config_module("sam3.train")`), so a run's config must physically
 live inside the vendored tree. Generated configs go under
 `vendor/sam3/sam3/train/configs/segmentation_service/` — the one sanctioned
-write into the vendored checkout (see vendor/sam3/VENDORED.md).
+write into the vendored checkout.
 
 The template (finetune/configs/sam3_rs_lora.yaml) is a full training config
 adapted from the upstream Roboflow fine-tune example with segmentation losses

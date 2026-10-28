@@ -18,7 +18,7 @@ dependencies = [
 db = ["psycopg[binary]>=3.1"]
 # Training/eval/publishing stack. The vendored checkout must ALSO be installed:
 #   pip install -e vendor/sam3[train]
-# (the PyPI `sam3` wheel lacks the training configs — see vendor/sam3/VENDORED.md).
+# (the PyPI `sam3` wheel lacks the training configs).
 train = [
     "torch>=2.2",
     "peft>=0.10",
