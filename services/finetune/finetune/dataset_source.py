@@ -1,4 +1,4 @@
-"""DatasetSource — the pluggable ingestion seam (docs/open-questions.md §A).
+"""DatasetSource: where the labeled polygons used for training come from.
 
 The internal canonical format (COCO-style train/valid/test folders, written
 by coco_export.py) never changes; what varies is where labeled polygons come
@@ -11,8 +11,8 @@ from. Implemented now:
   usable for one-off manual uploads.
 
 A CEO adapter is not written yet: CEO stores drawn sample polygons and their
-answers, but the label mapping and imagery access are still open — see
-docs/open-questions.md §A. A CEO adapter implements this same interface and
+answers, but how its labels map to ours and how to get its imagery are
+not settled yet. A CEO adapter implements this same interface and
 nothing downstream changes.
 """
 

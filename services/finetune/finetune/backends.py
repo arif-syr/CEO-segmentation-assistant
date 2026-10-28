@@ -5,8 +5,8 @@
 * LocalBackend: subprocess on this box's GPU. Not yet run for real.
 * SlurmBackend: ssh + rsync to a remote cluster, then the vendored train.py's
   own SLURM submission via submitit (`--use-cluster 1`). Implemented and
-  unit-tested with a scripted ssh; not yet run against a real cluster. See
-  docs/finetune-slurm.md.
+  unit-tested with a scripted ssh; not yet run against a real cluster. Setup:
+  "Train on the SLURM cluster" in the README.
 """
 
 from __future__ import annotations
@@ -160,7 +160,7 @@ class SlurmBackend(TrainingBackend):
     submitit path (`train.py --use-cluster 1`).
 
     Remote layout, under `remote_root` (a checkout of this repo on the
-    cluster's shared filesystem, set up once per docs/finetune-slurm.md):
+    cluster's shared filesystem, set up once as in "Train on the SLURM cluster" in the README):
 
         <remote_root>/vendor/sam3                     trainer + generated configs
         <remote_root>/runs/<run_id>/dataset           rsynced COCO export
@@ -409,7 +409,7 @@ def make_training_backend(name: str, runs_dir: str | Path) -> TrainingBackend:
         if not host or not remote_root:
             raise ValueError(
                 "backend 'slurm' requires SLURM_SSH_HOST and SLURM_REMOTE_ROOT "
-                "(see docs/finetune-slurm.md)"
+                "(see 'Train on the SLURM cluster' in the README)"
             )
         return SlurmBackend(
             ssh_host=host,

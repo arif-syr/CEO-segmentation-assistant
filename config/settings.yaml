@@ -31,5 +31,5 @@ concept:
   min_score: 0.3
 
 # Fine-tune options (backend local/slurm, split fractions, LoRA r/alpha/dropout)
-# are seg-finetune CLI flags, not settings here. See README and
-# docs/finetune-slurm.md.
+# are seg-finetune CLI flags, not settings here. See "Fine-tuning" in the
+# README.

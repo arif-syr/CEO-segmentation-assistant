@@ -9,8 +9,8 @@
     slurm-check  verify the remote cluster setup (no submission)      [VPN]
 
 Only `export`, `status` and `slurm-check` run without the [train] extra +
-vendored sam3. See the README for the run order and credentials each stage
-needs, and docs/finetune-slurm.md for the cluster.
+vendored sam3. See "Fine-tuning" in the README for the run order, the
+credentials each stage needs, and the SLURM cluster setup.
 """
 
 from __future__ import annotations
